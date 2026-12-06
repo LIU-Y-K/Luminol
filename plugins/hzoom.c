@@ -1,31 +1,25 @@
 /* 混合变焦与无级裁切变焦插件 (Hybrid Zoom / Crop Zoom): hzoom.s5p (严格 FAT32 8.3)
  *
- * 项目来源：基于 Panasonic LUMIX DC-S5 (MC801 官方 V2.90) 03_program.bin 静态反汇编逆向。
- * 设计原则：
- *   - 零外部链接符号（仅依赖 s5_plugin_abi.h）、零 FPU / 零 NEON（全整数 Q10 定点数运算）。
- *   - 极小 .bss 占用（< 256 B）、单函数栈占用 < 256 B、完整 register_deinit() 热卸载还原。
- *   - 全部 Hook 地址已核验避让 49 个运行时红线保护区，且严格区分 inline (4B 安全序言) 与 bl hook。
+ * 版本：v2.4 — 在 v2.3 实机 1:1 取景/成片对齐基础上新增两项实战功能：
+ *   1. 标准 EXIF 35mm 等效焦距写入 (方案 1，对齐 S5M2 / 徕卡 Q3 规范)：
+ *      - 保持 EXIF 0x920A (FocalLength) 为真实光学焦距（保障 Lightroom/ACR 镜头校正精准匹配）；
+ *      - 通过 07_postboot3.bin 的 2 处纯 32-bit BL Hook (0x07804CB6 & 0x07804CE4，0 Inline Hook)，
+ *        将 EXIF 0xA405 (FocalLengthIn35mmFilm) 精确写入裁切后的等效焦距 (如 24mm×1.5=36mm, 2.0=48mm)；
+ *      - 快门瞬间锁存 s_last_cap_q10 与 s_last_cap_fx10，写卡前拧变焦环也不串值。
+ *   2. 一键秒回 1.00x（双通道零冲突设计，告别从 3.00x 慢慢拧回）：
+ *      - 通道 A：取景界面**长按快捷键 0.5s**（默认 Fn2），无论是否处于调倍态，直接秒回 1.00x 并退出调倍态；
+ *      - 通道 B：进入 `[调倍]` 态后，点按 **`MENU/SET` 中键**，0.1s 瞬间归 1.00x 并归还拨轮给原厂
+ *        （平时不在调倍态时 `MENU/SET` 100% 透传原厂菜单，零冲突）。
  *
- * 反汇编已核验的固件地址 (03_program.bin, 加载基址 0x06280000):
- *   - 0x065C8DB4 (Thumb inline 安全序言 70 B5 04 46): calc_ex_zoom_ratio_1024(arg)
- *       原厂 80 级线性插值公式: 1024 + ((max_ratio_1024 - 1024) * ulExZoomCount) / 80
- *   - 0x065C8D6C (Thumb func): get_ex_zoom_max_ratio_1024(mode_flags)
- *       按当前传感器宽度与输出画幅计算无损最大 Q10 裁切倍率: (sensor_w << 10) / target_w
- *   - 0x065C8D24 (注意: 字节 2..5 为 32-bit MOVW，禁止 inline hook，仅对其 5 处 BL 点 hook_bl):
- *       calc_dzoom_ratio_1024(info)，5 处 BL 调用点:
- *       0x06525B26 (AF/测光缩放), 0x0653D734 (统一裁切框), 0x0653D7F6 (LiveView 裁切),
- *       0x065C14D6 (视频/LV Q16 总倍率), 0x0671797C (EXIF 元数据)
- *   - 0x090C5D30 (主控全局状态结构体):
- *       +0x4EE (uint16_t): 实时镜头焦距 (单位 0.1 mm，参见 0x0665EEF2 处 +5 除以 10 转整 mm)
- *       +0xA80 (uint16_t): 镜头长焦端上限 focaldist_max (mm，参见 0x06512BA6)
- *       +0xA82 (uint16_t): 镜头广角端下限 focaldist_min (mm，参见 0x06512B96)
- *   - 0x090C9408 + 0x12 (uint16_t): 当前拍照/画幅 mode_flags (参见 0x06599918)
- *   - 0x0B3939D8 (uint8_t): 录像状态标志 (1 = 正在录制视频)
- *
- * 状态声明：
- *   - 本文件为基于静态反汇编完成的初版原型，尚未在实机上完成 DevLink 联调。
- *   - 实机首次联调建议先在「混合变焦 -> 实时镜头遥测」核对 f_now / f_min / f_max 读数，
- *     再通过 DevLink 逐项验证 Crop 模式与 Hybrid 模式的取景刷新、AF 对焦框与成片裁切。
+ * 全部 8 处纯 32-bit Thumb-2 BL Hook（0 Inline Hook，开关 OFF 时 0/8 驻留）：
+ *   1) 0x065C14B8 (BL 0x065C8DB4): LiveView / 视频倍率 ([r4+#0x20C] & Q16 [r4+#0x114])
+ *   2) 0x0653D744 (BL 0x065C8DB4): 第二裁切框（精准屏蔽拍照调用者 0x067991D0/0x067992B2，仅放行取景）
+ *   3) 0x06530488 (BL 0x065C8DB4): 照片共用倍率 ([r4+#0x620])
+ *   4) 0x06525B0A (BL 0x065C8DB4): AF / 测光 ExZoom 坐标缩放
+ *   5) 0x067425A6 (BL 0x067422B2): JPEG 描述符构建 (单拍纯 JPEG 路径)
+ *   6) 0x06743044 (BL 0x067422B2): JPEG 描述符构建 (RAW+JPEG 孪生路径)
+ *   7) 0x07804CB6 (BL 0x078047EE): 07_postboot3 EXIF 标签头识别 (定位 0xA405)
+ *   8) 0x07804CE4 (BL 0x078045E2): 07_postboot3 EXIF 0xA405 (35mm 等效焦距) 序列化写入
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -33,104 +27,147 @@
 
 #define FOURCC_HZOM                 0x4D4F5A48u /* "HZOM" */
 
-/* ========================= 反汇编核验的 V2.90 固件地址 ========================= */
-#define VA_CALC_EX_ZOOM_RATIO_1024  0x065C8DB4u /* 4B 安全序言: 70 B5 04 46 (push {r4-r6,lr}; mov r4,r0) */
-#define VA_GET_EX_ZOOM_MAX_1024     0x065C8D6Cu /* uint32_t(uint32_t mode_flags) -> Q10 无损最大倍率 */
+/* ========================= 反汇编 + 实机核验的 V2.90 固件地址 ========================= */
+#define VA_BL_EXTELE_LV_RATIO       0x065C14B8u /* LiveView / 视频倍率 */
+#define VA_BL_EXTELE_STILL_BOX2     0x0653D744u /* 0x0653D6E0 第二裁切框 (取景放行 / 拍照屏蔽防 r²) */
+#define VA_BL_EXTELE_STILL_SHARED   0x06530488u /* 照片共用倍率 [r4+#0x620] */
+#define VA_BL_EXTELE_AF_SCALE       0x06525B0Au /* AF / 测光 ExZoom 坐标缩放 */
 
-/* calc_dzoom_ratio_1024 (0x065C8D24) 的全部 5 处 32-bit Thumb-2 BL 调用点 */
-#define VA_BL_DZOOM_AF_SCALE        0x06525B26u /* AF / 测光坐标缩放 */
-#define VA_BL_DZOOM_CROP_UNIFIED    0x0653D734u /* 统一 ISP 裁切框计算 (0x0653D6E0) */
-#define VA_BL_DZOOM_CROP_LV         0x0653D7F6u /* LiveView / Resizer 裁切 (0x0653D78C) */
-#define VA_BL_DZOOM_Q16_TOTAL       0x065C14D6u /* 视频 / LV Q16 总倍率 (Q10 << 6) */
-#define VA_BL_DZOOM_EXIF_META       0x0671797Cu /* EXIF / 元数据数码变焦倍率 */
+/* 0x0653D6E0 的两处静态拍照调用返回地址 (BL 0x0653D6E0 下一条指令地址，去 Thumb 最低位) */
+#define VA_STILL_BOX2_RET_1         0x067991D0u /* 0x067991CC + 4 */
+#define VA_STILL_BOX2_RET_2         0x067992B2u /* 0x067992AE + 4 */
 
-/* 实时镜头与机身状态 DRAM 地址 */
+#define VA_BL_JPEG_DESC_SINGLE      0x067425A6u /* JPEG 描述符 (单拍主路径) */
+#define VA_BL_JPEG_DESC_ALT         0x06743044u /* JPEG 描述符 (RAW+JPEG 孪生路径) */
+
+/* 07_postboot3.bin EXIF 0xA405 (FocalLengthIn35mmFilm) 序列化 BL 位点 (0x07804C96 内) */
+#define VA_BL_EXIF_35MM_HDR         0x07804CB6u /* BL 0x078047EE(dst, tag_entry, endian) */
+#define VA_BL_EXIF_35MM_VAL         0x07804CE4u /* BL 0x078045E2(dst, src, type, count, endian) */
+#define EXIF_TAG_FOCAL_35MM         0xA405u
+
+/* 实时镜头与机身状态 DRAM 地址 (0x06512B92 / 0x0665EEA0 反汇编核验) */
 #define VA_MASTER_LENS_BASE         0x090C5D30u
-#define VA_LENS_FOCAL_X10_U16       (VA_MASTER_LENS_BASE + 0x4EEu) /* 当前焦距 (0.1 mm) */
-#define VA_LENS_FOCAL_MAX_U16       (VA_MASTER_LENS_BASE + 0xA80u) /* 镜头长焦端 (mm) */
-#define VA_LENS_FOCAL_MIN_U16       (VA_MASTER_LENS_BASE + 0xA82u) /* 镜头广角端 (mm) */
-#define VA_REC_MODE_FLAGS_U16       (0x090C9408u + 0x12u)          /* 当前画幅/像素 mode_flags */
+#define VA_LENS_FOCAL_ALT_PTR       (VA_MASTER_LENS_BASE + 0x4E4u) /* 备选实时焦距对象指针 (+0x06, 0.1mm) */
+#define VA_LENS_FOCAL_X10_U16       (VA_MASTER_LENS_BASE + 0x4EEu) /* 特殊分支焦距 (0.1 mm) */
+#define VA_LENS_FOCAL_MAX_U16       (VA_MASTER_LENS_BASE + 0xA80u) /* 镜头长焦端 (mm，实机验证 105) */
+#define VA_LENS_FOCAL_MIN_U16       (VA_MASTER_LENS_BASE + 0xA82u) /* 镜头广角端 (mm，实机验证 24) */
+#define VA_LENS_LIVE_OBJ_BASE       0x08E21ED8u                    /* 0x0665EEA8 r8: +0x04->+0x0E (0.1mm), +0x50->+0x10 (mm) */
 #define VA_OSD_MOVIE_REC_U8         0x0B3939D8u                    /* 1 = 正在录像 */
 
 /* ========================= 常量与模式定义 ========================= */
 #define HZ_Q10_ONE                  1024u       /* 1.00x (Q10) */
-#define HZ_PCT_MIN                  100         /* 1.00x (百分比) */
-#define HZ_PCT_MAX                  200         /* 2.00x 安全默认上限 (可在实机验证后放宽至 310%) */
+#define HZ_Q10_MAX                  3072u       /* 3.00x 实机已验证安全上限 (1968x1312) */
+#define HZ_PCT_MIN                  100         /* 1.00x */
+#define HZ_PCT_MAX                  300         /* 3.00x */
 #define HZ_PCT_STEP                 5           /* 拨轮单格步进 0.05x */
 
 #define HZ_MODE_OFF                 0
-#define HZ_MODE_CROP                1           /* 裁切变焦：手动/拨轮无级控制倍率 (定焦/变焦通用) */
-#define HZ_MODE_HYBRID              2           /* 混合变焦：变焦环光学焦距联动裁切倍率 */
+#define HZ_MODE_HYBRID              1           /* 混合变焦：广角至长焦全程线性联动 */
+#define HZ_MODE_CROP                2           /* 裁切变焦：手动无级裁切 (1.00x..3.00x) */
 #define HZ_MODE_COUNT               3u
 
-#define HZ_START_0PCT               0           /* 全程平滑叠加 (0% 起步) */
-#define HZ_START_50PCT              1           /* 过半焦段后叠加 (50% 起步) */
-#define HZ_START_80PCT              2           /* 接近长焦端叠加 (80% 起步) */
-#define HZ_START_COUNT              3u
+#define HZ_CROP_TRUE_PIXEL          0           /* 原生裁切像素 (3:2 按 48*u x 32*u 对齐，零插值) */
+#define HZ_CROP_RATIO_ONLY          1           /* 仅传 Q10 倍率，保持原目标输出尺寸 */
+#define HZ_CROP_STYLE_COUNT         2u
 
-#define HZ_DZOOM_BL_COUNT           5u
+/* 快捷键预设 (默认 Fn2 前键，天然避开 lut17 默认的 [•] 对焦点键) */
+enum {
+    HZ_KEY_FN2     = 0, /* 前置 Fn2 键 (S5_KEY_ID_FN2) */
+    HZ_KEY_FN1_DEL = 1, /* 机背 Fn1/删除返回键 (S5_KEY_ID_DELETE) */
+    HZ_KEY_LENS_FN = 2, /* 镜头侧 Fn 键 (S5_KEY_ID_LENS_FN) */
+    HZ_KEY_DISP    = 3, /* DISP 键 (S5_KEY_ID_DISP) */
+    HZ_KEY_OFF     = 4, /* 关闭快捷键 */
+    HZ_KEY_COUNT   = 5,
+};
+
+#define HZ_EXTELE_BL_COUNT          4u
+#define HZ_JPEG_BL_COUNT            2u
 
 /* HUD 配色 (对齐 Luminol / dualiso.c 视觉规范) */
 #define RGBA_PILL_BG                0x060A0E90u
+#define RGBA_PILL_BG_ARMED          0x2A1A02D8u
 #define RGBA_PILL_BD                0xA6B8CC66u
 #define RGBA_AMBER                  0xF0AD14FFu
 #define RGBA_CYAN                   0x33E6F2FFu
-#define RGBA_MUTED                  0x8899AAFFu
 
-/* 原厂函数签名 */
+/* 原厂函数签名 (严格对照 03_program.bin & 07_postboot3.bin 反汇编调用约定) */
 typedef uint32_t (*fn_calc_ratio_t)(const void *arg);
-typedef uint32_t (*fn_get_ex_max_t)(uint32_t mode_flags);
+typedef void (*fn_jpeg_desc_t)(uint32_t size_code, uint32_t arg1,
+                               uint32_t ratio_q10, uint32_t arg3,
+                               void *out_desc);
+typedef uint32_t (*fn_exif_hdr_t)(void *dst, const void *tag_entry, uint32_t endian);
+typedef uint32_t (*fn_exif_val_t)(void *dst, const void *src, uint32_t type,
+                                  uint32_t count, uint32_t endian);
 
 /* ========================= 紧凑静态状态 (.bss < 256 B) ========================= */
 static const S5CoreApi *s_api               = 0;
 static volatile uint8_t s_deinited          = 0u;
+static volatile uint8_t s_hooks_quiesce     = 0u;
+static uint8_t          s_has_key_api       = 0u;
+static uint8_t          s_has_action_api    = 0u;
+static uint8_t          s_hooks_installed   = 0u;
+static volatile uint8_t s_dial_armed        = 0u; /* 1 = 已按下快捷键进入单手拨轮调倍态 */
 
-/* 持久配置项 (由 Luminol UI 自动持久化到 SD 卡) */
+/* 配置项（总开关 s_mode 故意不设 S5_UI_FLAG_PERSIST，开机强制安全 OFF） */
 static int32_t          s_mode              = HZ_MODE_OFF;
-static int32_t          s_target_pct        = 150;  /* Crop 模式当前倍率 / Hybrid 模式最大倍率 (100..200%) */
-static int32_t          s_hybrid_start      = HZ_START_0PCT;
-static int32_t          s_inject_path       = 0;    /* 0 = ExZoom 路径 (0x065C8DB4), 1 = DZoom 路径 (5x BL) */
-static int32_t          s_lossless_cap      = 1;    /* 1 = 启用原厂 0x065C8D6C 无损裁切上限保护 */
-static int32_t          s_rec_lock          = 1;    /* 1 = 录像期间锁定当前倍率，防编码器突变 */
-static int32_t          s_hud_enable        = 1;    /* 1 = LiveView 显示等效焦距角标 */
+static int32_t          s_target_pct        = 150;
+static int32_t          s_hotkey_preset     = HZ_KEY_FN2;
+static int32_t          s_crop_style        = HZ_CROP_TRUE_PIXEL;
+static int32_t          s_rec_lock          = 1;
+static int32_t          s_hud_enable        = 1;
 
-/* 运行时计算态 (volatile 保障跨任务/中断可见性) */
+/* 运行时计算态与实机遥测 (volatile 保障跨任务可见性) */
 static volatile uint32_t s_active_q10       = HZ_Q10_ONE;
-static volatile uint32_t s_cached_fw_max    = 0u;   /* 仅在固件原变焦线程中采样 0x065C8D6C 缓存 */
+static volatile uint32_t s_last_cap_q10     = HZ_Q10_ONE; /* 快门瞬间锁存倍率，供 EXIF 0xA405 使用 */
+static volatile uint16_t s_last_cap_fx10    = 0u;         /* 快门瞬间锁存物理焦距 (0.1mm) */
+static volatile uint8_t  s_exif_a405_armed  = 0u;         /* 1 = 当前 EXIF 序列化正在写 0xA405 */
 static volatile uint16_t s_last_focal_x10   = 0u;
 static volatile uint16_t s_last_fmin        = 0u;
 static volatile uint16_t s_last_fmax        = 0u;
-static volatile uint8_t  s_hooks_installed  = 0u;
+static volatile uint32_t s_lv_hits          = 0u;
+static volatile uint32_t s_jpeg_hits        = 0u;
+static volatile uint16_t s_last_jpeg_w      = 0u;
+static volatile uint16_t s_last_jpeg_h      = 0u;
 
-/* 持久化 Hook 句柄与 next_fn 槽位 (严格 static，严禁放栈上) */
-static S5HookId         s_hook_ex_id        = S5_HOOK_INVALID_ID;
-static void            *s_next_calc_ex      = 0;
-
-static S5HookId         s_hook_dz_ids[HZ_DZOOM_BL_COUNT];
-static void            *s_next_calc_dz[HZ_DZOOM_BL_COUNT];
+/* 持久化 Hook 句柄与 next_fn 槽位 (严格 static 全局变量，严禁放栈上) */
+static S5HookId         s_hook_ex_ids[HZ_EXTELE_BL_COUNT];
+static void            *s_next_ex_fn[HZ_EXTELE_BL_COUNT];
+static S5HookId         s_hook_jpeg_ids[HZ_JPEG_BL_COUNT];
+static void            *s_next_jpeg_fn[HZ_JPEG_BL_COUNT];
+static S5HookId         s_hook_exif_hdr_id  = S5_HOOK_INVALID_ID;
+static S5HookId         s_hook_exif_val_id  = S5_HOOK_INVALID_ID;
+static void            *s_next_exif_hdr     = 0;
+static void            *s_next_exif_val     = 0;
 
 static S5UiHandle       s_hud_handle        = S5_UI_INVALID_HANDLE;
+static S5KeyHandle      s_act_toggle_h      = S5_KEY_INVALID_HANDLE;
+static S5KeyHandle      s_key_toggle_fb_h   = S5_KEY_INVALID_HANDLE;
 static S5KeyHandle      s_key_dial_l        = S5_KEY_INVALID_HANDLE;
 static S5KeyHandle      s_key_dial_r        = S5_KEY_INVALID_HANDLE;
+static S5KeyHandle      s_key_reset_center  = S5_KEY_INVALID_HANDLE;
 
-static const uint32_t HZ_DZOOM_BL_SITES[HZ_DZOOM_BL_COUNT] = {
-    VA_BL_DZOOM_AF_SCALE,
-    VA_BL_DZOOM_CROP_UNIFIED,
-    VA_BL_DZOOM_CROP_LV,
-    VA_BL_DZOOM_Q16_TOTAL,
-    VA_BL_DZOOM_EXIF_META,
+static const uint32_t HZ_EXTELE_BL_SITES[HZ_EXTELE_BL_COUNT] = {
+    VA_BL_EXTELE_LV_RATIO,
+    VA_BL_EXTELE_STILL_BOX2,
+    VA_BL_EXTELE_STILL_SHARED,
+    VA_BL_EXTELE_AF_SCALE,
+};
+
+static const uint32_t HZ_JPEG_BL_SITES[HZ_JPEG_BL_COUNT] = {
+    VA_BL_JPEG_DESC_SINGLE,
+    VA_BL_JPEG_DESC_ALT,
 };
 
 static const char *const HZ_MODE_LABELS[HZ_MODE_COUNT] = {
-    "关闭 (原厂)", "裁切变焦 (Crop)", "混合变焦 (Hybrid)",
+    "关闭 (原厂)", "混合变焦 (Hybrid)", "裁切变焦 (Crop)",
 };
 
-static const char *const HZ_START_LABELS[HZ_START_COUNT] = {
-    "全程平滑 (0%)", "中段切入 (50%)", "长焦端切入 (80%)",
+static const char *const HZ_CROP_LABELS[HZ_CROP_STYLE_COUNT] = {
+    "原生裁切 (48x32)", "仅倍率 (原尺寸)",
 };
 
-static const char *const HZ_PATH_LABELS[2] = {
-    "ExZoom (扩展远摄)", "DZoom (数码变焦)",
+static const char *const HZ_KEY_LABELS[HZ_KEY_COUNT] = {
+    "Fn2(前键)", "Fn1(删除键)", "镜头Fn键", "DISP键", "关闭",
 };
 
 /* ========================= 零外部依赖辅助函数 (纯整数 / static) ========================= */
@@ -143,14 +180,22 @@ static inline uint16_t hz_rd16(uint32_t va) {
     return *(const volatile uint16_t *)(uintptr_t)va;
 }
 
-static uint32_t hz_strlen(const char *s) {
-    uint32_t n = 0u;
-    while (s && s[n]) ++n;
-    return n;
+static inline uint32_t hz_rd32(uint32_t va) {
+    return *(const volatile uint32_t *)(uintptr_t)va;
+}
+
+static inline void hz_wr16(uint32_t va, uint16_t v) {
+    *(volatile uint16_t *)(uintptr_t)va = v;
+}
+
+static inline int hz_is_valid_dram_ptr(uint32_t p) {
+    if ((p & 3u) != 0u) return 0;
+    uint32_t low = p & 0x7FFFFFFFu;
+    return (low >= 0x06000000u && low < 0x3FF00000u) ? 1 : 0;
 }
 
 static void hz_append_str(char *dst, uint32_t *pos, uint32_t cap, const char *src) {
-    if (!dst || !pos || !src || cap == 0u) return;
+    if (!dst || !pos || !src || cap == 0u || *pos >= cap) return;
     while (*src && (*pos + 1u) < cap) {
         dst[*pos] = *src++;
         (*pos)++;
@@ -161,6 +206,7 @@ static void hz_append_str(char *dst, uint32_t *pos, uint32_t cap, const char *sr
 static void hz_append_u32(char *dst, uint32_t *pos, uint32_t cap, uint32_t v) {
     char tmp[12];
     uint32_t n = 0u;
+    if (!dst || !pos || cap == 0u || *pos >= cap) return;
     if (v == 0u) {
         hz_append_str(dst, pos, cap, "0");
         return;
@@ -176,215 +222,389 @@ static void hz_append_u32(char *dst, uint32_t *pos, uint32_t cap, uint32_t v) {
     dst[*pos] = '\0';
 }
 
-/* 将 Q10 定点数格式化为 "X.XX" (如 1536 -> "1.50") */
 static void hz_append_q10_x(char *dst, uint32_t *pos, uint32_t cap, uint32_t q10) {
-    uint32_t centi = (q10 * 100u + 512u) >> 10; /* 四舍五入至 0.01x */
-    uint32_t whole = centi / 100u;
-    uint32_t frac  = centi % 100u;
-    hz_append_u32(dst, pos, cap, whole);
+    uint32_t x100 = (q10 * 100u + 512u) >> 10;
+    uint32_t ip = x100 / 100u;
+    uint32_t fp = x100 % 100u;
+    hz_append_u32(dst, pos, cap, ip);
     hz_append_str(dst, pos, cap, ".");
-    if (frac < 10u) hz_append_str(dst, pos, cap, "0");
-    hz_append_u32(dst, pos, cap, frac);
+    if (fp < 10u) hz_append_str(dst, pos, cap, "0");
+    hz_append_u32(dst, pos, cap, fp);
+    hz_append_str(dst, pos, cap, "x");
 }
 
-/* 百分比 (100..310) 转 Q10 定点数 */
 static uint32_t hz_pct_to_q10(int32_t pct) {
     if (pct <= HZ_PCT_MIN) return HZ_Q10_ONE;
-    if (pct > HZ_PCT_MAX)  pct = HZ_PCT_MAX;
-    return (((uint32_t)pct * HZ_Q10_ONE) + 50u) / 100u;
+    if (pct >= HZ_PCT_MAX) return HZ_Q10_MAX;
+    uint32_t q10 = ((uint32_t)pct * HZ_Q10_ONE + 50u) / 100u;
+    if (q10 < HZ_Q10_ONE) q10 = HZ_Q10_ONE;
+    if (q10 > HZ_Q10_MAX) q10 = HZ_Q10_MAX;
+    return q10;
 }
 
-/* ========================= 核心数学计算：镜头焦距读取与 Q10 倍率映射 ========================= */
-
-/* 计算当前允许的最大 Q10 裁切倍率（线程安全：绝不在 EGL/HUD 线程跨线程调用固件函数） */
-static uint32_t hz_compute_max_q10(void) {
-    uint32_t user_max_q10 = hz_pct_to_q10(s_target_pct);
-    if (!s_lossless_cap) {
-        return user_max_q10;
-    }
-    uint32_t fw_max_q10 = s_cached_fw_max;
-    /* 若原厂变焦线程已采样到合法的 >1.0x 无损上限，则取二者较小值 */
-    if (fw_max_q10 > HZ_Q10_ONE && fw_max_q10 < user_max_q10) {
-        return fw_max_q10;
-    }
-    return user_max_q10;
+static uint32_t hz_preset_to_key_id(int32_t preset) {
+    if (preset == HZ_KEY_FN2)     return S5_KEY_ID_FN2;
+    if (preset == HZ_KEY_FN1_DEL) return S5_KEY_ID_DELETE;
+    if (preset == HZ_KEY_LENS_FN) return S5_KEY_ID_LENS_FN;
+    if (preset == HZ_KEY_DISP)    return S5_KEY_ID_DISP;
+    return 0u;
 }
 
-/* 仅在固件原变焦线程上下文中调用 0x065C8D6C 刷新无损上限缓存 */
-static void hz_sample_fw_max_in_zoom_ctx(void) {
-    uint16_t mode_flags = hz_rd16(VA_REC_MODE_FLAGS_U16);
-    fn_get_ex_max_t fn_max = (fn_get_ex_max_t)(uintptr_t)(VA_GET_EX_ZOOM_MAX_1024 | 1u);
-    s_cached_fw_max = fn_max((uint32_t)mode_flags | 0x8000u);
-}
+/* ========================= 4 路安全实时镜头焦距读取 (对齐 0x0665EEA0) ========================= */
 
-/* 更新当前实时焦距与目标 Q10 缩放倍率（纯整数运算，无除法越界风险） */
-static void hz_refresh_target_ratio(void) {
-    uint16_t f_now_x10 = hz_rd16(VA_LENS_FOCAL_X10_U16);
-    uint16_t f_max     = hz_rd16(VA_LENS_FOCAL_MAX_U16);
-    uint16_t f_min     = hz_rd16(VA_LENS_FOCAL_MIN_U16);
+static void hz_read_lens_telemetry(uint16_t *out_fx10, uint16_t *out_fmin, uint16_t *out_fmax) {
+    uint16_t fmax = hz_rd16(VA_LENS_FOCAL_MAX_U16);
+    uint16_t fmin = hz_rd16(VA_LENS_FOCAL_MIN_U16);
+    uint16_t fx10 = 0u;
 
-    s_last_focal_x10 = f_now_x10;
-    s_last_fmin      = f_min;
-    s_last_fmax      = f_max;
-
-    if (s_deinited || s_mode == HZ_MODE_OFF) {
-        s_active_q10 = HZ_Q10_ONE;
-        return;
-    }
-
-    /* 录像态防突变保护：正在录视频时保持当前倍率不变 */
-    if (s_rec_lock && hz_rd8(VA_OSD_MOVIE_REC_U8) == 1u) {
-        return;
-    }
-
-    uint32_t max_q10 = hz_compute_max_q10();
-
-    if (s_mode == HZ_MODE_CROP) {
-        /* 裁切变焦模式：直接应用用户设定的平滑裁切倍率 */
-        s_active_q10 = max_q10;
-        return;
-    }
-
-    /* 混合变焦模式：根据当前机械变焦环光学焦距位置平滑叠加裁切倍率 */
-    if (f_now_x10 == 0u || f_max <= f_min) {
-        /* 定焦头或无电子触点镜头，自动安全回退 1.0x，避免除零 */
-        s_active_q10 = HZ_Q10_ONE;
-        return;
-    }
-
-    uint32_t min_x10  = (uint32_t)f_min * 10u;
-    uint32_t span_x10 = (uint32_t)(f_max - f_min) * 10u;
-    uint32_t cur_x10  = (uint32_t)f_now_x10;
-
-    if (cur_x10 <= min_x10 || span_x10 == 0u) {
-        s_active_q10 = HZ_Q10_ONE;
-        return;
-    }
-
-    uint32_t delta_x10 = cur_x10 - min_x10;
-    if (delta_x10 > span_x10) {
-        delta_x10 = span_x10;
-    }
-
-    /* 归一化光学变焦进度 t_q10 ∈ [0, 1024] */
-    uint32_t t_q10 = (delta_x10 << 10) / span_x10;
-
-    /* 按起始切入阈值重映射进度 */
-    uint32_t start_q10 = 0u;
-    if (s_hybrid_start == HZ_START_50PCT)      start_q10 = 512u;
-    else if (s_hybrid_start == HZ_START_80PCT) start_q10 = 819u;
-
-    if (t_q10 <= start_q10) {
-        s_active_q10 = HZ_Q10_ONE;
-        return;
-    }
-
-    uint32_t eff_q10 = ((t_q10 - start_q10) << 10) / (HZ_Q10_ONE - start_q10);
-    if (eff_q10 > HZ_Q10_ONE) eff_q10 = HZ_Q10_ONE;
-
-    uint32_t ratio = HZ_Q10_ONE + (((max_q10 - HZ_Q10_ONE) * eff_q10) >> 10);
-    if (ratio < HZ_Q10_ONE) ratio = HZ_Q10_ONE;
-    if (ratio > max_q10)    ratio = max_q10;
-    s_active_q10 = ratio;
-}
-
-/* ========================= 固件缩放管线 Hook 回调 ========================= */
-
-/* Inline Hook: 拦截 0x065C8DB4 (calc_ex_zoom_ratio_1024) */
-static uint32_t hz_hook_calc_ex_zoom(const void *arg) {
-    fn_calc_ratio_t next_fn = (fn_calc_ratio_t)s_next_calc_ex;
-    uint32_t stock_q10 = next_fn ? next_fn(arg) : HZ_Q10_ONE;
-
-    if (s_deinited || s_mode == HZ_MODE_OFF) {
-        return stock_q10;
-    }
-
-    if (s_lossless_cap) {
-        hz_sample_fw_max_in_zoom_ctx();
-    }
-
-    /* 严格互斥：仅在选定 ExZoom 路径 (s_inject_path == 0) 时由此 Hook 注入，防与 DZoom 双重相乘 */
-    if (s_inject_path != 0) {
-        return stock_q10;
-    }
-
-    /* 若在 Crop 模式下更新了无损上限缓存，也立即同步一次目标倍率 */
-    hz_refresh_target_ratio();
-
-    uint32_t req_q10 = s_active_q10;
-    return (req_q10 > stock_q10) ? req_q10 : stock_q10;
-}
-
-/* BL Hook 通用分发：拦截 calc_dzoom_ratio_1024 (0x065C8D24) 的 5 处调用点 */
-static uint32_t hz_dzoom_common(uint32_t slot, const void *info) {
-    fn_calc_ratio_t next_fn = (fn_calc_ratio_t)s_next_calc_dz[slot];
-    uint32_t stock_q10 = next_fn ? next_fn(info) : HZ_Q10_ONE;
-
-    if (s_deinited || s_mode == HZ_MODE_OFF || s_inject_path != 1) {
-        return stock_q10;
-    }
-
-    /* 严格互斥：仅在选定 DZoom 路径 (s_inject_path == 1) 时注入（适用于全像素 L 档测试） */
-    /* 若在 Crop 模式下更新了无损上限缓存，也立即同步一次目标倍率 */
-    hz_refresh_target_ratio();
-
-    uint32_t req_q10 = s_active_q10;
-    return (req_q10 > stock_q10) ? req_q10 : stock_q10;
-}
-
-static uint32_t hz_hook_dz_0(const void *info) { return hz_dzoom_common(0u, info); }
-static uint32_t hz_hook_dz_1(const void *info) { return hz_dzoom_common(1u, info); }
-static uint32_t hz_hook_dz_2(const void *info) { return hz_dzoom_common(2u, info); }
-static uint32_t hz_hook_dz_3(const void *info) { return hz_dzoom_common(3u, info); }
-static uint32_t hz_hook_dz_4(const void *info) { return hz_dzoom_common(4u, info); }
-
-static void *const HZ_DZ_HANDLERS[HZ_DZOOM_BL_COUNT] = {
-    (void *)hz_hook_dz_0,
-    (void *)hz_hook_dz_1,
-    (void *)hz_hook_dz_2,
-    (void *)hz_hook_dz_3,
-    (void *)hz_hook_dz_4,
-};
-
-/* 按需挂载/卸载固件 Hook（关闭模式时 0 Hook 驻留，最大限度保持原厂洁净） */
-static void hz_uninstall_fw_hooks(void) {
-    if (!s_api || !s_api->hook_remove) return;
-    if (s_hook_ex_id != S5_HOOK_INVALID_ID) {
-        (void)s_api->hook_remove(s_hook_ex_id);
-        s_hook_ex_id = S5_HOOK_INVALID_ID;
-    }
-    for (uint32_t i = 0u; i < HZ_DZOOM_BL_COUNT; ++i) {
-        if (s_hook_dz_ids[i] != S5_HOOK_INVALID_ID) {
-            (void)s_api->hook_remove(s_hook_dz_ids[i]);
-            s_hook_dz_ids[i] = S5_HOOK_INVALID_ID;
+    /* 路径 1 (0x0665EF20 正常取景主分支): *(0x08E21ED8 + 0x04) -> [+0x0E] (0.1 mm) */
+    uint32_t p_live = hz_rd32(VA_LENS_LIVE_OBJ_BASE + 4u);
+    if (hz_is_valid_dram_ptr(p_live)) {
+        uint16_t v = hz_rd16(p_live + 0x0Eu);
+        if (v >= 50u && v <= 20000u) {
+            fx10 = v;
+        }
+        if (fmin == 0u || fmax == 0u) {
+            uint16_t pmin = hz_rd16(p_live + 0x0Au);
+            uint16_t pmax = hz_rd16(p_live + 0x0Cu);
+            if (pmin > 0u && pmax >= pmin && pmax <= 2000u) {
+                fmin = pmin;
+                fmax = pmax;
+            }
         }
     }
-    /* 先通过内存屏障确保移除生效，再清理 next 指针，降低跨核并发窗口 */
-    __asm__ volatile("dmb ish" ::: "memory");
-    s_next_calc_ex = 0;
-    for (uint32_t i = 0u; i < HZ_DZOOM_BL_COUNT; ++i) {
-        s_next_calc_dz[i] = 0;
+
+    /* 路径 2 (0x0665EF06 备选对象指针): *(0x090C5D30 + 0x4E4) -> [+0x06] (0.1 mm) */
+    if (fx10 == 0u) {
+        uint32_t p_alt = hz_rd32(VA_LENS_FOCAL_ALT_PTR);
+        if (hz_is_valid_dram_ptr(p_alt)) {
+            uint16_t v = hz_rd16(p_alt + 0x06u);
+            if (v >= 50u && v <= 20000u) fx10 = v;
+        }
     }
-    s_hooks_installed = 0u;
+
+    /* 路径 3 (0x0665EEF2 兼容字段): 0x090C5D30 + 0x4EE (0.1 mm) */
+    if (fx10 == 0u) {
+        uint16_t v = hz_rd16(VA_LENS_FOCAL_X10_U16);
+        if (v >= 50u && v <= 20000u) fx10 = v;
+    }
+
+    /* 路径 4 (0x0665EEC4 整毫米分支): *(0x08E21ED8 + 0x50) -> [+0x10] (mm -> 0.1 mm) */
+    if (fx10 == 0u) {
+        uint32_t p_mm = hz_rd32(VA_LENS_LIVE_OBJ_BASE + 0x50u);
+        if (hz_is_valid_dram_ptr(p_mm)) {
+            uint16_t v_mm = hz_rd16(p_mm + 0x10u);
+            if (v_mm >= 5u && v_mm <= 2000u) fx10 = (uint16_t)(v_mm * 10u);
+        }
+    }
+
+    *out_fx10 = fx10;
+    *out_fmin = fmin;
+    *out_fmax = fmax;
 }
 
-static int hz_install_fw_hooks(void) {
-    if (s_hooks_installed) return 0;
-    if (!s_api || !s_api->hook_inline || !s_api->hook_bl) return -1;
+/* ========================= 核心倍率计算引擎 (纯整数 Q10) ========================= */
 
-    int rc = s_api->hook_inline(VA_CALC_EX_ZOOM_RATIO_1024, (void *)hz_hook_calc_ex_zoom,
-                                &s_hook_ex_id, &s_next_calc_ex);
-    if (rc != S5_HOOK_OK) {
-        hz_uninstall_fw_hooks();
-        return rc;
+static uint32_t hz_compute_target_q10(void) {
+    int32_t mode = s_mode;
+    if (mode == HZ_MODE_OFF) {
+        s_active_q10 = HZ_Q10_ONE;
+        return HZ_Q10_ONE;
     }
 
-    for (uint32_t i = 0u; i < HZ_DZOOM_BL_COUNT; ++i) {
-        rc = s_api->hook_bl(HZ_DZOOM_BL_SITES[i], HZ_DZ_HANDLERS[i],
-                            &s_hook_dz_ids[i], &s_next_calc_dz[i]);
-        if (rc != S5_HOOK_OK) {
-            hz_uninstall_fw_hooks();
-            return rc;
+    if (s_rec_lock && hz_rd8(VA_OSD_MOVIE_REC_U8) != 0u) {
+        uint32_t held = s_active_q10;
+        if (held < HZ_Q10_ONE) held = HZ_Q10_ONE;
+        if (held > HZ_Q10_MAX) held = HZ_Q10_MAX;
+        return held;
+    }
+
+    uint16_t focal_x10 = 0u, fmin = 0u, fmax = 0u;
+    hz_read_lens_telemetry(&focal_x10, &fmin, &fmax);
+    s_last_focal_x10 = focal_x10;
+    s_last_fmin      = fmin;
+    s_last_fmax      = fmax;
+
+    uint32_t max_q10 = hz_pct_to_q10(s_target_pct);
+    uint32_t q10 = HZ_Q10_ONE;
+
+    if (mode == HZ_MODE_CROP) {
+        q10 = max_q10;
+    } else if (mode == HZ_MODE_HYBRID) {
+        /* S5M2 混合变焦：从广角端 fmin 到长焦端 fmax 全程线性平滑联动，零拐点突变 */
+        if (fmin > 0u && fmax > fmin && fmax <= 2000u && focal_x10 > 0u) {
+            uint32_t fmin_x10 = (uint32_t)fmin * 10u;
+            uint32_t fmax_x10 = (uint32_t)fmax * 10u;
+            uint32_t span     = fmax_x10 - fmin_x10;
+            uint32_t f_cur    = (uint32_t)focal_x10;
+            if (f_cur <= fmin_x10) {
+                q10 = HZ_Q10_ONE;
+            } else if (f_cur >= fmax_x10) {
+                q10 = max_q10;
+            } else if (span > 0u) {
+                uint32_t num = (max_q10 - HZ_Q10_ONE) * (f_cur - fmin_x10);
+                q10 = HZ_Q10_ONE + (num / span);
+            }
+        } else {
+            q10 = HZ_Q10_ONE;
+        }
+    }
+
+    if (q10 < HZ_Q10_ONE) q10 = HZ_Q10_ONE;
+    if (q10 > HZ_Q10_MAX) q10 = HZ_Q10_MAX;
+    s_active_q10 = q10;
+    return q10;
+}
+
+/* ========================= 6 处 32-bit BL Hook 回调 (0 Inline Hook) ========================= */
+
+static uint32_t hz_ex_ratio_dispatch(uint32_t idx, const void *arg) {
+    fn_calc_ratio_t orig = (fn_calc_ratio_t)s_next_ex_fn[idx];
+    uint32_t stock = orig ? orig(arg) : HZ_Q10_ONE;
+    if (s_deinited || s_hooks_quiesce || s_mode == HZ_MODE_OFF) {
+        return stock;
+    }
+    if (idx == 0u) s_lv_hits++;
+    uint32_t target = hz_compute_target_q10();
+    return (target > stock) ? target : stock;
+}
+
+static uint32_t hz_hook_ex_lv(const void *arg)     { return hz_ex_ratio_dispatch(0u, arg); }
+static uint32_t hz_hook_ex_box2(const void *arg) {
+    /* 0x0653D6E0 栈帧布局：push {r4, r5, r6, lr}; sub sp, #56; arg = sp + 44 -> saved lr 位于 arg + 24。
+     * 静态拍照路径 (0x067991CC / 0x067992AE) 已由 0x067425A6/0x06743044 精准完成 1 次裁切，
+     * 此处仅对取景/视频调用者放行 eff_q10，拍照调用者透传原厂 1.00x，彻底消除 r² 叠加！ */
+    if (arg) {
+        uint32_t arg_va = (uint32_t)(uintptr_t)arg;
+        if (hz_is_valid_dram_ptr(arg_va)) {
+            uint32_t caller_lr = hz_rd32(arg_va + 24u) & ~1u;
+            if (caller_lr == VA_STILL_BOX2_RET_1 || caller_lr == VA_STILL_BOX2_RET_2) {
+                fn_calc_ratio_t orig = (fn_calc_ratio_t)s_next_ex_fn[1u];
+                return orig ? orig(arg) : HZ_Q10_ONE;
+            }
+        }
+    }
+    return hz_ex_ratio_dispatch(1u, arg);
+}
+static uint32_t hz_hook_ex_shared(const void *arg) { return hz_ex_ratio_dispatch(2u, arg); }
+static uint32_t hz_hook_ex_af(const void *arg)     { return hz_ex_ratio_dispatch(3u, arg); }
+
+static void *const HZ_EXTELE_CALLBACKS[HZ_EXTELE_BL_COUNT] = {
+    (void *)hz_hook_ex_lv,
+    (void *)hz_hook_ex_box2,
+    (void *)hz_hook_ex_shared,
+    (void *)hz_hook_ex_af,
+};
+
+/* 0x067425A6 & 0x06743044 -> BL 0x067422B2(size_code, arg1, ratio_q10, arg3, out_desc)
+ *
+ * 反汇编 (0x06741B64 + 0x067422B2 + 0x067448AA) 核验 out_desc (20 B) 完整布局：
+ *   +0x00 (u16): out_w  (目标 JPEG 编码宽度，来自 0x06741B64 低 16 位)
+ *   +0x02 (u16): out_h  (目标 JPEG 编码高度，来自 0x06741B64 高 16 位)
+ *   +0x04 (u16): crop_w (裁切输出宽度，与 out_w 一致)
+ *   +0x06 (u16): crop_h (裁切输出高度，与 out_h 一致)
+ *   +0x08 (u16): virt_w = (crop_w * ratio_q10) >> 10
+ *   +0x0A (u16): virt_h = (crop_h * ratio_q10) >> 10
+ *   +0x0C (u32): arg1
+ *   +0x10 (u32): ratio_q10
+ */
+static void hz_jpeg_desc_dispatch(uint32_t idx, uint32_t size_code, uint32_t arg1,
+                                  uint32_t ratio_q10, uint32_t arg3,
+                                  void *out_desc) {
+    fn_jpeg_desc_t orig = (fn_jpeg_desc_t)s_next_jpeg_fn[idx];
+    if (!orig) return;
+
+    if (s_deinited || s_hooks_quiesce || s_mode == HZ_MODE_OFF) {
+        orig(size_code, arg1, ratio_q10, arg3, out_desc);
+        return;
+    }
+
+    uint32_t target = hz_compute_target_q10();
+    uint32_t eff_q10 = (target > ratio_q10) ? target : ratio_q10;
+    s_last_cap_q10  = eff_q10;
+    s_last_cap_fx10 = s_last_focal_x10;
+    if (eff_q10 <= HZ_Q10_ONE) {
+        orig(size_code, arg1, ratio_q10, arg3, out_desc);
+        return;
+    }
+
+    orig(size_code, arg1, eff_q10, arg3, out_desc);
+    s_jpeg_hits++;
+
+    if (!out_desc) return;
+    uint32_t base = (uint32_t)(uintptr_t)out_desc;
+    uint16_t orig_w = hz_rd16(base + 4u);
+    uint16_t orig_h = hz_rd16(base + 6u);
+
+    if (s_crop_style == HZ_CROP_TRUE_PIXEL &&
+        orig_w >= 4000u && orig_w <= 6000u &&
+        ((uint32_t)orig_w * 2u == (uint32_t)orig_h * 3u)) {
+        uint32_t units = (125u * HZ_Q10_ONE) / eff_q10;
+        if (units > 125u) units = 125u;
+        if (units < 41u)  units = 41u;
+        uint16_t new_w = (uint16_t)(48u * units);
+        uint16_t new_h = (uint16_t)(32u * units);
+        uint16_t sc_w  = (uint16_t)((((uint32_t)new_w * eff_q10) >> 10) & 0xFFFEu);
+        uint16_t sc_h  = (uint16_t)((((uint32_t)new_h * eff_q10) >> 10) & 0xFFFEu);
+        /* 关键修复：同步更新 +0x00/+0x02、+0x04/+0x06 与 +0x08/+0x0A 三对宽高 */
+        hz_wr16(base + 0u, new_w);
+        hz_wr16(base + 2u, new_h);
+        hz_wr16(base + 4u, new_w);
+        hz_wr16(base + 6u, new_h);
+        hz_wr16(base + 8u, sc_w);
+        hz_wr16(base + 10u, sc_h);
+        s_last_jpeg_w = new_w;
+        s_last_jpeg_h = new_h;
+    } else {
+        s_last_jpeg_w = orig_w;
+        s_last_jpeg_h = orig_h;
+    }
+}
+
+static void hz_hook_jpeg_single(uint32_t sc, uint32_t a1, uint32_t q10, uint32_t a3, void *od) {
+    hz_jpeg_desc_dispatch(0u, sc, a1, q10, a3, od);
+}
+
+static void hz_hook_jpeg_alt(uint32_t sc, uint32_t a1, uint32_t q10, uint32_t a3, void *od) {
+    hz_jpeg_desc_dispatch(1u, sc, a1, q10, a3, od);
+}
+
+static void *const HZ_JPEG_CALLBACKS[HZ_JPEG_BL_COUNT] = {
+    (void *)hz_hook_jpeg_single,
+    (void *)hz_hook_jpeg_alt,
+};
+
+/* ========================= EXIF 0xA405 (35mm 等效焦距) 写入钩子 ========================= */
+
+static uint32_t hz_hook_exif_35mm_hdr(void *dst, const void *tag_entry, uint32_t endian) {
+    uint16_t tag_id = tag_entry ? hz_rd16((uint32_t)(uintptr_t)tag_entry) : 0u;
+    s_exif_a405_armed = (tag_id == EXIF_TAG_FOCAL_35MM) ? 1u : 0u;
+    fn_exif_hdr_t orig = (fn_exif_hdr_t)s_next_exif_hdr;
+    return orig ? orig(dst, tag_entry, endian) : 0u;
+}
+
+static uint32_t hz_hook_exif_35mm_val(void *dst, const void *src, uint32_t type,
+                                      uint32_t count, uint32_t endian) {
+    uint8_t is_a405 = s_exif_a405_armed;
+    s_exif_a405_armed = 0u;
+    fn_exif_val_t orig = (fn_exif_val_t)s_next_exif_val;
+    if (!orig) return 0u;
+
+    if (is_a405 && !s_deinited && !s_hooks_quiesce && s_mode != HZ_MODE_OFF &&
+        src && type == 3u && count == 1u) {
+        uint32_t q10 = s_last_cap_q10;
+        if (q10 <= HZ_Q10_ONE) q10 = hz_compute_target_q10();
+        if (q10 > HZ_Q10_ONE) {
+            uint16_t orig_mm = hz_rd16((uint32_t)(uintptr_t)src);
+            uint32_t fx10 = (uint32_t)s_last_cap_fx10;
+            if (fx10 == 0u) fx10 = (uint32_t)s_last_focal_x10;
+            uint32_t eq_mm = 0u;
+            if (orig_mm > 0u) {
+                uint32_t phys_mm = (fx10 + 5u) / 10u;
+                int32_t diff = (int32_t)orig_mm - (int32_t)phys_mm;
+                if (fx10 > 0u && diff >= -1 && diff <= 1) {
+                    /* 全画幅 1:1 场景使用 0.1mm 精度乘法避免二次舍入误差 */
+                    eq_mm = (fx10 * q10 + 5120u) / 10240u;
+                } else {
+                    /* 保留原厂 APS-C 1.5x 等效系数再乘以当前裁切倍率 */
+                    eq_mm = ((uint32_t)orig_mm * q10 + 512u) >> 10;
+                }
+            } else if (fx10 > 0u) {
+                eq_mm = (fx10 * q10 + 5120u) / 10240u;
+            }
+            if (eq_mm > 0u) {
+                if (eq_mm > 65535u) eq_mm = 65535u;
+                uint16_t eq_u16 = (uint16_t)eq_mm;
+                return orig(dst, &eq_u16, type, count, endian);
+            }
+        }
+    }
+    return orig(dst, src, type, count, endian);
+}
+
+/* ========================= Hook 挂载与按需安全卸载 ========================= */
+
+static void hz_set_dial_armed(uint8_t armed) {
+    if (s_mode == HZ_MODE_OFF) armed = 0u;
+    s_dial_armed = armed ? 1u : 0u;
+    if (s_api && s_has_key_api && s_api->key_set_active) {
+        int en = s_dial_armed ? 1 : 0;
+        if (s_key_dial_l != S5_KEY_INVALID_HANDLE)       (void)s_api->key_set_active(s_key_dial_l, en);
+        if (s_key_dial_r != S5_KEY_INVALID_HANDLE)       (void)s_api->key_set_active(s_key_dial_r, en);
+        if (s_key_reset_center != S5_KEY_INVALID_HANDLE) (void)s_api->key_set_active(s_key_reset_center, en);
+    }
+}
+
+static void hz_uninstall_all_hooks(void) {
+    if (!s_api) return;
+    s_hooks_quiesce = 1u;
+    s_exif_a405_armed = 0u;
+    __asm__ volatile("dmb sy" ::: "memory");
+
+    for (uint32_t i = 0u; i < HZ_EXTELE_BL_COUNT; ++i) {
+        if (s_hook_ex_ids[i] != S5_HOOK_INVALID_ID) {
+            (void)s_api->hook_remove(s_hook_ex_ids[i]);
+            s_hook_ex_ids[i] = S5_HOOK_INVALID_ID;
+            s_next_ex_fn[i]  = 0;
+        }
+    }
+    for (uint32_t i = 0u; i < HZ_JPEG_BL_COUNT; ++i) {
+        if (s_hook_jpeg_ids[i] != S5_HOOK_INVALID_ID) {
+            (void)s_api->hook_remove(s_hook_jpeg_ids[i]);
+            s_hook_jpeg_ids[i] = S5_HOOK_INVALID_ID;
+            s_next_jpeg_fn[i]  = 0;
+        }
+    }
+    if (s_hook_exif_hdr_id != S5_HOOK_INVALID_ID) {
+        (void)s_api->hook_remove(s_hook_exif_hdr_id);
+        s_hook_exif_hdr_id = S5_HOOK_INVALID_ID;
+        s_next_exif_hdr    = 0;
+    }
+    if (s_hook_exif_val_id != S5_HOOK_INVALID_ID) {
+        (void)s_api->hook_remove(s_hook_exif_val_id);
+        s_hook_exif_val_id = S5_HOOK_INVALID_ID;
+        s_next_exif_val    = 0;
+    }
+
+    s_hooks_installed = 0u;
+    s_hooks_quiesce   = 0u;
+    __asm__ volatile("dmb sy" ::: "memory");
+}
+
+static int hz_install_hooks(void) {
+    if (!s_api) return -1;
+    if (s_hooks_installed) return 0;
+
+    for (uint32_t i = 0u; i < HZ_EXTELE_BL_COUNT; ++i) {
+        int rc = s_api->hook_bl(HZ_EXTELE_BL_SITES[i],
+                                HZ_EXTELE_CALLBACKS[i],
+                                &s_hook_ex_ids[i],
+                                &s_next_ex_fn[i]);
+        if (rc != 0 || s_hook_ex_ids[i] == S5_HOOK_INVALID_ID) {
+            hz_uninstall_all_hooks();
+            return -2;
+        }
+    }
+    for (uint32_t i = 0u; i < HZ_JPEG_BL_COUNT; ++i) {
+        int rc = s_api->hook_bl(HZ_JPEG_BL_SITES[i],
+                                HZ_JPEG_CALLBACKS[i],
+                                &s_hook_jpeg_ids[i],
+                                &s_next_jpeg_fn[i]);
+        if (rc != 0 || s_hook_jpeg_ids[i] == S5_HOOK_INVALID_ID) {
+            hz_uninstall_all_hooks();
+            return -3;
+        }
+    }
+    /* EXIF 0xA405 钩子在 07_postboot3.bin 中按指纹安全挂载（即使不支持也不阻塞主变焦功能） */
+    if (s_api->hook_bl(VA_BL_EXIF_35MM_HDR, (void *)hz_hook_exif_35mm_hdr,
+                       &s_hook_exif_hdr_id, &s_next_exif_hdr) == 0 &&
+        s_hook_exif_hdr_id != S5_HOOK_INVALID_ID) {
+        if (s_api->hook_bl(VA_BL_EXIF_35MM_VAL, (void *)hz_hook_exif_35mm_val,
+                           &s_hook_exif_val_id, &s_next_exif_val) != 0 ||
+            s_hook_exif_val_id == S5_HOOK_INVALID_ID) {
+            (void)s_api->hook_remove(s_hook_exif_hdr_id);
+            s_hook_exif_hdr_id = S5_HOOK_INVALID_ID;
+            s_next_exif_hdr    = 0;
         }
     }
 
@@ -392,133 +612,245 @@ static int hz_install_fw_hooks(void) {
     return 0;
 }
 
-/* ========================= 物理拨轮快捷微调 (修饰键 Fn1 + 后拨轮) ========================= */
-
-static int hz_on_dial_key(void *ctx, const S5KeyEvent *ev) {
-    int32_t dir = (int32_t)(intptr_t)ctx; /* -1 = 广角缩小, +1 = 长焦放大 */
-    if (s_deinited || !ev || s_mode != HZ_MODE_CROP) {
-        return S5_KEY_PASS;
-    }
-    if (s_rec_lock && hz_rd8(VA_OSD_MOVIE_REC_U8) == 1u) {
-        return S5_KEY_PASS;
-    }
-
-    int32_t next_pct = s_target_pct + (dir * HZ_PCT_STEP);
-    if (next_pct < HZ_PCT_MIN) next_pct = HZ_PCT_MIN;
-    if (next_pct > HZ_PCT_MAX) next_pct = HZ_PCT_MAX;
-
-    if (next_pct != s_target_pct) {
-        s_target_pct = next_pct;
-        hz_refresh_target_ratio();
-        if (s_api && s_api->ui_mark_cfg_dirty) {
-            s_api->ui_mark_cfg_dirty();
+static void hz_sync_state(void) {
+    if (s_mode == HZ_MODE_OFF) {
+        s_active_q10   = HZ_Q10_ONE;
+        s_last_cap_q10 = HZ_Q10_ONE;
+        hz_set_dial_armed(0u);
+        hz_uninstall_all_hooks();
+        if (s_api && s_hud_handle != S5_UI_INVALID_HANDLE) {
+            (void)s_api->ui_set_hud_visible(s_hud_handle, 0);
         }
+        return;
+    }
+    if (!s_hooks_installed) {
+        if (hz_install_hooks() != 0) {
+            s_mode = HZ_MODE_OFF;
+            s_active_q10 = HZ_Q10_ONE;
+            hz_set_dial_armed(0u);
+            return;
+        }
+    }
+    (void)hz_compute_target_q10();
+    if (s_api && s_hud_handle != S5_UI_INVALID_HANDLE) {
+        (void)s_api->ui_set_hud_visible(s_hud_handle, (s_hud_enable || s_dial_armed) ? 1 : 0);
+    }
+}
+
+/* ========================= 按下切换调倍态 + 一键归 1.00x + 自定义快捷键 ========================= */
+
+static void hz_reset_to_1x(void) {
+    if (s_rec_lock && hz_rd8(VA_OSD_MOVIE_REC_U8) != 0u) return;
+    s_target_pct = HZ_PCT_MIN;
+    (void)hz_compute_target_q10();
+    hz_set_dial_armed(0u);
+    if (s_api) {
+        if (s_api->ui_mark_cfg_dirty) s_api->ui_mark_cfg_dirty();
+        if (s_hud_handle != S5_UI_INVALID_HANDLE) {
+            (void)s_api->ui_set_hud_visible(s_hud_handle, (s_hud_enable && s_mode != HZ_MODE_OFF) ? 1 : 0);
+        }
+    }
+}
+
+static int hz_on_toggle_armed_action(void *ctx, const S5KeyEvent *ev) {
+    (void)ctx;
+    if (s_deinited || s_mode == HZ_MODE_OFF) return S5_KEY_PASS;
+    if (s_api && s_api->ui_is_open && s_api->ui_is_open()) return S5_KEY_PASS;
+
+    /* 通道 A：长按快捷键 (>=500ms) 直接一键归 1.00x 并退出调倍态 */
+    if (ev && (ev->ev_flags & S5_KEY_EV_LONG_PRESS) != 0u) {
+        hz_reset_to_1x();
+        return S5_KEY_CONSUME;
+    }
+    if (ev && (ev->ev_flags & S5_KEY_EV_PRESS) == 0u) return S5_KEY_CONSUME;
+
+    hz_set_dial_armed(s_dial_armed ? 0u : 1u);
+    if (s_api && s_hud_handle != S5_UI_INVALID_HANDLE) {
+        (void)s_api->ui_set_hud_visible(s_hud_handle, (s_hud_enable || s_dial_armed) ? 1 : 0);
     }
     return S5_KEY_CONSUME;
 }
 
-/* ========================= LiveView 实时等效焦距 HUD 角标 ========================= */
+static int hz_on_toggle_fallback_key(void *ctx, const S5KeyEvent *ev) {
+    if (!ev || s_deinited || s_mode == HZ_MODE_OFF) return S5_KEY_PASS;
+    uint32_t want = hz_preset_to_key_id(s_hotkey_preset);
+    if (want == 0u || ev->key_id != want) return S5_KEY_PASS;
+    return hz_on_toggle_armed_action(ctx, ev);
+}
 
-static void hz_hud_render(void *ctx, int32_t vp_w, int32_t vp_h) {
+static int hz_key_reset_center(void *ctx, const S5KeyEvent *ev) {
+    (void)ctx; (void)ev;
+    if (s_deinited || !s_dial_armed || s_mode == HZ_MODE_OFF) return S5_KEY_PASS;
+    if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
+        hz_set_dial_armed(0u);
+        return S5_KEY_PASS;
+    }
+    /* 通道 B：调倍态下点按 MENU/SET 中键，0.1s 秒回 1.00x 并自动归还拨轮 */
+    hz_reset_to_1x();
+    return S5_KEY_CONSUME;
+}
+
+static int hz_on_dial_step(int32_t delta_pct) {
+    if (s_deinited || !s_dial_armed || s_mode == HZ_MODE_OFF) return S5_KEY_PASS;
+    if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
+        hz_set_dial_armed(0u);
+        return S5_KEY_PASS;
+    }
+    if (s_rec_lock && hz_rd8(VA_OSD_MOVIE_REC_U8) != 0u) return S5_KEY_CONSUME;
+
+    int32_t next = s_target_pct + delta_pct;
+    if (next < HZ_PCT_MIN) next = HZ_PCT_MIN;
+    if (next > HZ_PCT_MAX) next = HZ_PCT_MAX;
+    if (next != s_target_pct) {
+        s_target_pct = next;
+        (void)hz_compute_target_q10();
+        if (s_api && s_api->ui_mark_cfg_dirty) s_api->ui_mark_cfg_dirty();
+    }
+    return S5_KEY_CONSUME;
+}
+
+static int hz_key_dial_left(void *ctx, const S5KeyEvent *ev) {
+    (void)ctx; (void)ev;
+    return hz_on_dial_step(-HZ_PCT_STEP);
+}
+
+static int hz_key_dial_right(void *ctx, const S5KeyEvent *ev) {
+    (void)ctx; (void)ev;
+    return hz_on_dial_step(HZ_PCT_STEP);
+}
+
+static void hz_register_keys(void) {
+    if (!s_api || !s_has_key_api || !s_api->key_register) return;
+
+    /* 1. 接入 Luminol 全局按键动作表 (短按切换调倍态 / 长按 500ms 一键归 1.00x) */
+    if (s_has_action_api && s_api->key_register_action) {
+        static const S5KeyActionSpec act_spec = {
+            .plugin_fourcc   = FOURCC_HZOM,
+            .action_id       = 1u,
+            .long_press_ms   = 500u,
+            .label           = "变焦调倍切换",
+            .default_key_id  = S5_KEY_ID_FN2,
+            .default_hold_id = 0u,
+            .scope_mask      = S5_KEY_SCOPE_LIVEVIEW,
+            .ev_mask         = S5_KEY_EV_PRESS | S5_KEY_EV_LONG_PRESS,
+            .priority        = 55,
+            .ctx             = 0,
+            .on_action       = hz_on_toggle_armed_action,
+        };
+        s_act_toggle_h = s_api->key_register_action(&act_spec);
+    } else {
+        static const S5KeyHookSpec fb_spec = {
+            .plugin_fourcc = FOURCC_HZOM,
+            .key_id        = S5_KEY_ID_ANY,
+            .scope_mask    = S5_KEY_SCOPE_LIVEVIEW,
+            .ev_mask       = S5_KEY_EV_PRESS | S5_KEY_EV_LONG_PRESS,
+            .priority      = 55,
+            .ctx           = 0,
+            .on_key        = hz_on_toggle_fallback_key,
+            .long_press_ms = 500u,
+        };
+        s_key_toggle_fb_h = s_api->key_register(&fb_spec);
+    }
+
+    /* 2. 后拨轮与 MENU/SET 一键归 1x 回调：平时关闭 (active=0)，仅在 s_dial_armed=1 后接管 */
+    static const S5KeyHookSpec b_left = {
+        .plugin_fourcc = FOURCC_HZOM,
+        .key_id        = S5_KEY_ID_REAR_DIAL_L,
+        .scope_mask    = S5_KEY_SCOPE_LIVEVIEW,
+        .ev_mask       = S5_KEY_EV_PRESS | S5_KEY_EV_REPEAT,
+        .priority      = 60,
+        .ctx           = 0,
+        .on_key        = hz_key_dial_left,
+        .hold_key_id   = 0u,
+    };
+    static const S5KeyHookSpec b_right = {
+        .plugin_fourcc = FOURCC_HZOM,
+        .key_id        = S5_KEY_ID_REAR_DIAL_R,
+        .scope_mask    = S5_KEY_SCOPE_LIVEVIEW,
+        .ev_mask       = S5_KEY_EV_PRESS | S5_KEY_EV_REPEAT,
+        .priority      = 60,
+        .ctx           = 0,
+        .on_key        = hz_key_dial_right,
+        .hold_key_id   = 0u,
+    };
+    static const S5KeyHookSpec b_center = {
+        .plugin_fourcc = FOURCC_HZOM,
+        .key_id        = S5_KEY_ID_CENTER,
+        .scope_mask    = S5_KEY_SCOPE_LIVEVIEW,
+        .ev_mask       = S5_KEY_EV_PRESS,
+        .priority      = 60,
+        .ctx           = 0,
+        .on_key        = hz_key_reset_center,
+        .hold_key_id   = 0u,
+    };
+    s_key_dial_l       = s_api->key_register(&b_left);
+    s_key_dial_r       = s_api->key_register(&b_right);
+    s_key_reset_center = s_api->key_register(&b_center);
+    hz_set_dial_armed(0u);
+}
+
+/* ========================= OpenVG LiveView HUD 渲染 ========================= */
+
+static void hz_hud_render(void *ctx, int32_t surf_w, int32_t surf_h) {
     (void)ctx;
-    (void)vp_w;
-    if (s_deinited || !s_api || !s_api->gfx_fill_rrect || !s_api->gfx_draw_text) return;
-    if (s_api->ui_is_open && s_api->ui_is_open()) return;
-    if (s_api->is_live_shooting_view && !s_api->is_live_shooting_view()) return;
+    if (!s_api || s_deinited || s_mode == HZ_MODE_OFF) return;
+    if (s_api->ui_is_open && s_api->ui_is_open()) {
+        if (s_dial_armed) hz_set_dial_armed(0u);
+        return;
+    }
+    if (s_has_key_api && s_api->is_live_shooting_view && !s_api->is_live_shooting_view()) {
+        if (s_dial_armed) hz_set_dial_armed(0u);
+        return;
+    }
+    if (!s_hud_enable && !s_dial_armed) return;
 
-    /* 周期性刷新混合变焦倍率与焦距遥测 */
-    hz_refresh_target_ratio();
+    uint32_t q10 = hz_compute_target_q10();
+    uint32_t f_x10 = (uint32_t)s_last_focal_x10;
+    uint32_t eq_mm = 0u;
+    if (f_x10 > 0u) {
+        eq_mm = ((f_x10 * q10) + 5120u) / 10240u;
+    }
 
-    if (!s_hud_enable || s_mode == HZ_MODE_OFF) return;
-
-    char txt[40];
+    char line[48];
     uint32_t pos = 0u;
-    txt[0] = '\0';
-
-    hz_append_str(txt, &pos, sizeof(txt), (s_mode == HZ_MODE_HYBRID) ? "HZ " : "CZ ");
-
-    uint32_t q10      = s_active_q10;
-    uint32_t f_now_mm = ((uint32_t)s_last_focal_x10 + 5u) / 10u;
-    if (f_now_mm > 0u) {
-        uint32_t eq_mm = ((uint32_t)s_last_focal_x10 * q10 + 5120u) / 10240u;
-        hz_append_u32(txt, &pos, sizeof(txt), eq_mm);
-        hz_append_str(txt, &pos, sizeof(txt), "mm (");
-        hz_append_q10_x(txt, &pos, sizeof(txt), q10);
-        hz_append_str(txt, &pos, sizeof(txt), "x)");
-    } else {
-        hz_append_q10_x(txt, &pos, sizeof(txt), q10);
-        hz_append_str(txt, &pos, sizeof(txt), "x");
+    line[0] = '\0';
+    hz_append_str(line, &pos, sizeof(line), (s_mode == HZ_MODE_HYBRID) ? "HZ " : "CZ ");
+    if (eq_mm > 0u) {
+        hz_append_u32(line, &pos, sizeof(line), eq_mm);
+        hz_append_str(line, &pos, sizeof(line), "mm ");
+    }
+    hz_append_q10_x(line, &pos, sizeof(line), q10);
+    if (s_dial_armed) {
+        hz_append_str(line, &pos, sizeof(line),
+                      (s_mode == HZ_MODE_HYBRID) ? " [MAX:" : " [调倍|SET回1x]");
+        if (s_mode == HZ_MODE_HYBRID) {
+            hz_append_q10_x(line, &pos, sizeof(line), hz_pct_to_q10(s_target_pct));
+            hz_append_str(line, &pos, sizeof(line), "|SET回1x]");
+        }
+    } else if (s_rec_lock && hz_rd8(VA_OSD_MOVIE_REC_U8) != 0u) {
+        hz_append_str(line, &pos, sizeof(line), " [LOCK]");
     }
 
-    uint32_t acc = (q10 > HZ_Q10_ONE) ? ((s_mode == HZ_MODE_HYBRID) ? RGBA_AMBER : RGBA_CYAN) : RGBA_MUTED;
-    uint8_t  cid = (q10 > HZ_Q10_ONE) ? ((s_mode == HZ_MODE_HYBRID) ? S5_UI_COL_AMBER : S5_UI_COL_CYAN) : S5_UI_COL_WHITE;
+    int32_t tw = s_api->gfx_measure_text ? s_api->gfx_measure_text(1u, line) : 0;
+    if (tw < 88) tw = 88;
+    int32_t pw = tw + 26;
+    int32_t ph = 30;
+    int32_t px = (surf_w > pw + 24) ? (surf_w - pw - 24) : 12;
+    int32_t py = (surf_h >= 200) ? 58 : 10;
 
-    int32_t tw = s_api->gfx_measure_text ? s_api->gfx_measure_text(1u, txt) : 0;
-    if (tw <= 0) tw = (int32_t)hz_strlen(txt) * 11;
-    int32_t bw = tw + 24;
-    int32_t bh = 30;
-    int32_t bx = 18;
-    int32_t by = vp_h - bh - 54;
-    if (by < 8) by = 8;
+    uint32_t bg_col = s_dial_armed ? RGBA_PILL_BG_ARMED : RGBA_PILL_BG;
+    uint32_t bd_col = s_dial_armed ? RGBA_AMBER : RGBA_PILL_BD;
+    uint32_t dot_col = (s_dial_armed || q10 > HZ_Q10_ONE) ? RGBA_AMBER : RGBA_CYAN;
 
-    s_api->gfx_fill_rrect(bx, by, bw, bh, 4, RGBA_PILL_BG);
-    s_api->gfx_fill_rrect(bx, by, 4, bh, 2, acc);
-    s_api->gfx_fill_rrect(bx - 1, by - 1, bw + 2, 1, 0, RGBA_PILL_BD);
-    s_api->gfx_fill_rrect(bx - 1, by + bh, bw + 2, 1, 0, RGBA_PILL_BD);
-    s_api->gfx_draw_text(bx + 12, by + 6, 1u, cid, txt);
+    s_api->gfx_fill_rrect(px - 1, py - 1, pw + 2, ph + 2, 15, bd_col);
+    s_api->gfx_fill_rrect(px, py, pw, ph, 14, bg_col);
+    s_api->gfx_fill_rrect(px + 9, py + 11, 7, 7, 4, dot_col);
+    s_api->gfx_draw_text(px + 20, py + 5, 1u,
+                         (s_dial_armed || q10 > HZ_Q10_ONE) ? S5_UI_COL_AMBER : S5_UI_COL_WHITE,
+                         line);
 }
 
-/* ========================= UI 回调与生命周期 ========================= */
-
-static void hz_sync_state(void) {
-    if (s_mode == HZ_MODE_OFF) {
-        hz_uninstall_fw_hooks();
-        s_active_q10 = HZ_Q10_ONE;
-    } else {
-        if (hz_install_fw_hooks() != 0) {
-            /* Hook 失败时立刻安全退回原厂模式并弹窗提示 */
-            s_mode       = HZ_MODE_OFF;
-            s_active_q10 = HZ_Q10_ONE;
-            if (s_api && s_api->ui_toast) {
-                s_api->ui_toast("混合变焦 Hook 挂载失败，已退回原厂", 2000u);
-            }
-        } else {
-            hz_refresh_target_ratio();
-        }
-    }
-
-    if (s_api && s_hud_handle != S5_UI_INVALID_HANDLE && s_api->ui_set_hud_visible) {
-        int vis = (!s_deinited && s_mode != HZ_MODE_OFF) ? 1 : 0;
-        (void)s_api->ui_set_hud_visible(s_hud_handle, vis);
-    }
-    if (s_api && s_api->key_set_active) {
-        int dial_en = (!s_deinited && s_mode == HZ_MODE_CROP) ? 1 : 0;
-        if (s_key_dial_l != S5_KEY_INVALID_HANDLE) (void)s_api->key_set_active(s_key_dial_l, dial_en);
-        if (s_key_dial_r != S5_KEY_INVALID_HANDLE) (void)s_api->key_set_active(s_key_dial_r, dial_en);
-    }
-}
-
-static void hz_on_deinit(void) {
-    s_deinited = 1u;
-    __asm__ volatile("dmb ish" ::: "memory");
-
-    /* 1. 注销物理按键拦截 */
-    if (s_api && s_api->key_unregister) {
-        if (s_key_dial_l != S5_KEY_INVALID_HANDLE) {
-            (void)s_api->key_unregister(s_key_dial_l);
-            s_key_dial_l = S5_KEY_INVALID_HANDLE;
-        }
-        if (s_key_dial_r != S5_KEY_INVALID_HANDLE) {
-            (void)s_api->key_unregister(s_key_dial_r);
-            s_key_dial_r = S5_KEY_INVALID_HANDLE;
-        }
-    }
-
-    /* 2. 彻底移除所有固件 Hook 并还原 1.0x */
-    hz_uninstall_fw_hooks();
-    s_active_q10 = HZ_Q10_ONE;
-    s_mode       = HZ_MODE_OFF;
-}
+/* ========================= Luminol 中文菜单回调 ========================= */
 
 static int32_t hz_get_i32(void *ctx) {
     return *(int32_t *)ctx;
@@ -529,205 +861,316 @@ static void hz_set_mode(void *ctx, int32_t v) {
     if (v < 0) v = 0;
     if (v >= (int32_t)HZ_MODE_COUNT) v = (int32_t)(HZ_MODE_COUNT - 1u);
     s_mode = v;
+    hz_set_dial_armed(0u);
     hz_sync_state();
-    if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
-        s_api->ui_invalidate();
-    }
+    if (s_api && s_api->ui_is_open && s_api->ui_is_open()) s_api->ui_invalidate();
 }
 
-static void hz_set_i32_refresh(void *ctx, int32_t v) {
-    *(int32_t *)ctx = v;
-    hz_refresh_target_ratio();
-    if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
-        s_api->ui_invalidate();
-    }
-}
-
-static void hz_action_reset_1x(void *ctx) {
+static void hz_set_target_pct(void *ctx, int32_t v) {
     (void)ctx;
-    s_target_pct = HZ_PCT_MIN;
-    s_active_q10 = HZ_Q10_ONE;
-    hz_refresh_target_ratio();
-    if (s_api && s_api->ui_toast) {
-        s_api->ui_toast("裁切倍率已重置为 1.00x", 1200u);
-    }
-    if (s_api && s_api->ui_invalidate) {
-        s_api->ui_invalidate();
-    }
+    if (v < HZ_PCT_MIN) v = HZ_PCT_MIN;
+    if (v > HZ_PCT_MAX) v = HZ_PCT_MAX;
+    s_target_pct = v;
+    (void)hz_compute_target_q10();
+    if (s_api && s_api->ui_mark_cfg_dirty) s_api->ui_mark_cfg_dirty();
 }
 
-/* 菜单只读遥测行：方便实机无需写代码直接核对 0x090C5D30 实时焦距偏移是否准确 */
-static void hz_fmt_telemetry(void *ctx, char *buf, uint32_t cap) {
+static int32_t hz_get_hotkey_preset(void *ctx) {
     (void)ctx;
-    if (!buf || cap < 16u) return;
+    if (s_act_toggle_h != S5_KEY_INVALID_HANDLE && s_api && s_has_action_api &&
+        s_api->key_action_get_binding) {
+        S5KeyBindingInfo bi;
+        if (s_api->key_action_get_binding(s_act_toggle_h, &bi) == 0) {
+            if (bi.key_id == 0u)                 return HZ_KEY_OFF;
+            if (bi.key_id == S5_KEY_ID_FN2)      return HZ_KEY_FN2;
+            if (bi.key_id == S5_KEY_ID_DELETE)   return HZ_KEY_FN1_DEL;
+            if (bi.key_id == S5_KEY_ID_LENS_FN)  return HZ_KEY_LENS_FN;
+            if (bi.key_id == S5_KEY_ID_DISP)     return HZ_KEY_DISP;
+        }
+    }
+    return s_hotkey_preset;
+}
+
+static void hz_set_hotkey_preset(void *ctx, int32_t v) {
+    (void)ctx;
+    if (v < 0) v = 0;
+    if (v >= HZ_KEY_COUNT) v = HZ_KEY_OFF;
+    s_hotkey_preset = v;
+    if (s_hotkey_preset == HZ_KEY_OFF) hz_set_dial_armed(0u);
+    if (s_act_toggle_h != S5_KEY_INVALID_HANDLE && s_api && s_has_action_api &&
+        s_api->key_action_set_binding) {
+        (void)s_api->key_action_set_binding(s_act_toggle_h, hz_preset_to_key_id(v), 0u);
+    }
+    if (s_api && s_api->ui_mark_cfg_dirty) s_api->ui_mark_cfg_dirty();
+}
+
+static void hz_fmt_hotkey(void *ctx, char *buf, uint32_t cap) {
+    (void)ctx;
     uint32_t pos = 0u;
+    if (!buf || cap == 0u) return;
     buf[0] = '\0';
 
-    hz_refresh_target_ratio();
-    uint32_t f_mm = ((uint32_t)s_last_focal_x10 + 5u) / 10u;
-
-    hz_append_str(buf, &pos, cap, "f:");
-    hz_append_u32(buf, &pos, cap, f_mm);
-    hz_append_str(buf, &pos, cap, " [");
-    hz_append_u32(buf, &pos, cap, s_last_fmin);
-    hz_append_str(buf, &pos, cap, "-");
-    hz_append_u32(buf, &pos, cap, s_last_fmax);
-    hz_append_str(buf, &pos, cap, "] ");
-    hz_append_q10_x(buf, &pos, cap, s_active_q10);
-    hz_append_str(buf, &pos, cap, "x");
+    if (s_act_toggle_h != S5_KEY_INVALID_HANDLE && s_api && s_has_action_api &&
+        s_api->key_action_get_binding) {
+        S5KeyBindingInfo bi;
+        if (s_api->key_action_get_binding(s_act_toggle_h, &bi) == 0) {
+            if (bi.key_id == 0u) {
+                hz_append_str(buf, &pos, cap, HZ_KEY_LABELS[HZ_KEY_OFF]);
+                return;
+            }
+            if (bi.key_id == S5_KEY_ID_FN2)          hz_append_str(buf, &pos, cap, HZ_KEY_LABELS[HZ_KEY_FN2]);
+            else if (bi.key_id == S5_KEY_ID_DELETE)  hz_append_str(buf, &pos, cap, HZ_KEY_LABELS[HZ_KEY_FN1_DEL]);
+            else if (bi.key_id == S5_KEY_ID_LENS_FN) hz_append_str(buf, &pos, cap, HZ_KEY_LABELS[HZ_KEY_LENS_FN]);
+            else if (bi.key_id == S5_KEY_ID_DISP)    hz_append_str(buf, &pos, cap, HZ_KEY_LABELS[HZ_KEY_DISP]);
+            else if (s_api->key_get_desc) {
+                const S5KeyDesc *d = s_api->key_get_desc(bi.key_id);
+                const char *lbl = (d && d->label && d->label[0]) ? d->label : ((d && d->name) ? d->name : "自定义键");
+                hz_append_str(buf, &pos, cap, lbl);
+            } else {
+                hz_append_str(buf, &pos, cap, "自定义键");
+            }
+            if (bi.has_conflict) hz_append_str(buf, &pos, cap, "!");
+            return;
+        }
+    }
+    uint32_t idx = (s_hotkey_preset >= 0 && s_hotkey_preset < HZ_KEY_COUNT)
+        ? (uint32_t)s_hotkey_preset : (uint32_t)HZ_KEY_FN2;
+    hz_append_str(buf, &pos, cap, HZ_KEY_LABELS[idx]);
 }
 
-/* ========================= 插件入口 ========================= */
+static void hz_set_crop_style(void *ctx, int32_t v) {
+    (void)ctx;
+    s_crop_style = (v == HZ_CROP_RATIO_ONLY) ? HZ_CROP_RATIO_ONLY : HZ_CROP_TRUE_PIXEL;
+    if (s_api && s_api->ui_mark_cfg_dirty) s_api->ui_mark_cfg_dirty();
+}
+
+static void hz_set_rec_lock(void *ctx, int32_t v) {
+    (void)ctx;
+    s_rec_lock = v ? 1 : 0;
+    if (s_api && s_api->ui_mark_cfg_dirty) s_api->ui_mark_cfg_dirty();
+}
+
+static void hz_set_hud_enable(void *ctx, int32_t v) {
+    (void)ctx;
+    s_hud_enable = v ? 1 : 0;
+    if (s_api) {
+        if (s_api->ui_mark_cfg_dirty) s_api->ui_mark_cfg_dirty();
+        if (s_hud_handle != S5_UI_INVALID_HANDLE) {
+            (void)s_api->ui_set_hud_visible(s_hud_handle,
+                                            ((s_hud_enable || s_dial_armed) && s_mode != HZ_MODE_OFF) ? 1 : 0);
+        }
+    }
+}
+
+static void hz_fmt_target_pct(void *ctx, char *buf, uint32_t cap) {
+    (void)ctx;
+    uint32_t pos = 0u;
+    if (!buf || cap == 0u) return;
+    buf[0] = '\0';
+    hz_append_q10_x(buf, &pos, cap, hz_pct_to_q10(s_target_pct));
+}
+
+static void hz_fmt_telemetry(void *ctx, char *buf, uint32_t cap) {
+    (void)ctx;
+    uint32_t pos = 0u;
+    if (!buf || cap == 0u) return;
+    buf[0] = '\0';
+
+    uint16_t f_x10 = 0u, fmin = 0u, fmax = 0u;
+    hz_read_lens_telemetry(&f_x10, &fmin, &fmax);
+    uint32_t q10 = hz_compute_target_q10();
+
+    if (f_x10 > 0u) {
+        hz_append_u32(buf, &pos, cap, (uint32_t)((f_x10 + 5u) / 10u));
+        hz_append_str(buf, &pos, cap, "mm");
+    } else {
+        hz_append_str(buf, &pos, cap, "--mm");
+    }
+    hz_append_str(buf, &pos, cap, " [");
+    hz_append_u32(buf, &pos, cap, (uint32_t)fmin);
+    hz_append_str(buf, &pos, cap, "-");
+    hz_append_u32(buf, &pos, cap, (uint32_t)fmax);
+    hz_append_str(buf, &pos, cap, "] ");
+    hz_append_q10_x(buf, &pos, cap, q10);
+    if (s_last_jpeg_w > 0u) {
+        hz_append_str(buf, &pos, cap, " ");
+        hz_append_u32(buf, &pos, cap, (uint32_t)s_last_jpeg_w);
+        hz_append_str(buf, &pos, cap, "x");
+        hz_append_u32(buf, &pos, cap, (uint32_t)s_last_jpeg_h);
+    }
+}
+
+/* ========================= 插件生命周期 (init / deinit) ========================= */
+
+static void hzoom_deinit(void) {
+    s_deinited = 1u;
+    hz_set_dial_armed(0u);
+    hz_uninstall_all_hooks();
+    if (s_api && s_has_action_api && s_api->key_unregister_action &&
+        s_act_toggle_h != S5_KEY_INVALID_HANDLE) {
+        (void)s_api->key_unregister_action(s_act_toggle_h);
+        s_act_toggle_h = S5_KEY_INVALID_HANDLE;
+    }
+    if (s_api && s_has_key_api && s_api->key_unregister) {
+        if (s_key_toggle_fb_h != S5_KEY_INVALID_HANDLE) {
+            (void)s_api->key_unregister(s_key_toggle_fb_h);
+            s_key_toggle_fb_h = S5_KEY_INVALID_HANDLE;
+        }
+        if (s_key_dial_l != S5_KEY_INVALID_HANDLE) {
+            (void)s_api->key_unregister(s_key_dial_l);
+            s_key_dial_l = S5_KEY_INVALID_HANDLE;
+        }
+        if (s_key_dial_r != S5_KEY_INVALID_HANDLE) {
+            (void)s_api->key_unregister(s_key_dial_r);
+            s_key_dial_r = S5_KEY_INVALID_HANDLE;
+        }
+        if (s_key_reset_center != S5_KEY_INVALID_HANDLE) {
+            (void)s_api->key_unregister(s_key_reset_center);
+            s_key_reset_center = S5_KEY_INVALID_HANDLE;
+        }
+    }
+    if (s_api && s_hud_handle != S5_UI_INVALID_HANDLE) {
+        (void)s_api->ui_set_hud_visible(s_hud_handle, 0);
+        s_hud_handle = S5_UI_INVALID_HANDLE;
+    }
+    s_active_q10      = HZ_Q10_ONE;
+    s_last_cap_q10    = HZ_Q10_ONE;
+    s_exif_a405_armed = 0u;
+    s_mode            = HZ_MODE_OFF;
+}
 
 __attribute__((section(".text.s5_plugin_init")))
 int s5_plugin_init(const S5CoreApi *api) {
-    if (!api || api->abi_major != S5_PLUGIN_ABI_MAJOR) {
-        return -1;
-    }
+    if (!api || api->abi_major != S5_PLUGIN_ABI_MAJOR) return -1;
 
     s_api             = api;
     s_deinited        = 0u;
-    s_mode            = HZ_MODE_OFF;
+    s_hooks_quiesce   = 0u;
+    s_hooks_installed = 0u;
+    s_dial_armed      = 0u;
+    s_mode            = HZ_MODE_OFF; /* 开机强制安全默认关闭 */
     s_target_pct      = 150;
-    s_hybrid_start    = HZ_START_0PCT;
-    s_inject_path     = 0;
-    s_lossless_cap    = 1;
+    s_hotkey_preset   = HZ_KEY_FN2;
+    s_crop_style      = HZ_CROP_TRUE_PIXEL;
     s_rec_lock        = 1;
     s_hud_enable      = 1;
-    s_active_q10      = HZ_Q10_ONE;
-    s_cached_fw_max   = 0u;
-    s_hooks_installed = 0u;
-    s_hook_ex_id      = S5_HOOK_INVALID_ID;
-    s_next_calc_ex    = 0;
-    s_hud_handle      = S5_UI_INVALID_HANDLE;
-    s_key_dial_l      = S5_KEY_INVALID_HANDLE;
-    s_key_dial_r      = S5_KEY_INVALID_HANDLE;
-    for (uint32_t i = 0u; i < HZ_DZOOM_BL_COUNT; ++i) {
-        s_hook_dz_ids[i]  = S5_HOOK_INVALID_ID;
-        s_next_calc_dz[i] = 0;
+    s_active_q10       = HZ_Q10_ONE;
+    s_last_cap_q10     = HZ_Q10_ONE;
+    s_last_cap_fx10    = 0u;
+    s_exif_a405_armed  = 0u;
+    s_lv_hits          = 0u;
+    s_jpeg_hits        = 0u;
+    s_last_jpeg_w      = 0u;
+    s_last_jpeg_h      = 0u;
+    s_hud_handle       = S5_UI_INVALID_HANDLE;
+    s_act_toggle_h     = S5_KEY_INVALID_HANDLE;
+    s_key_toggle_fb_h  = S5_KEY_INVALID_HANDLE;
+    s_key_dial_l       = S5_KEY_INVALID_HANDLE;
+    s_key_dial_r       = S5_KEY_INVALID_HANDLE;
+    s_key_reset_center = S5_KEY_INVALID_HANDLE;
+    s_hook_exif_hdr_id = S5_HOOK_INVALID_ID;
+    s_hook_exif_val_id = S5_HOOK_INVALID_ID;
+    s_next_exif_hdr    = 0;
+    s_next_exif_val    = 0;
+
+    for (uint32_t i = 0u; i < HZ_EXTELE_BL_COUNT; ++i) {
+        s_hook_ex_ids[i] = S5_HOOK_INVALID_ID;
+        s_next_ex_fn[i]  = 0;
+    }
+    for (uint32_t i = 0u; i < HZ_JPEG_BL_COUNT; ++i) {
+        s_hook_jpeg_ids[i] = S5_HOOK_INVALID_ID;
+        s_next_jpeg_fn[i]  = 0;
     }
 
-    /* 注册关机与热卸载善后回调 */
-    if (api->struct_size >= (uint32_t)(offsetof(S5CoreApi, register_deinit) + sizeof(api->register_deinit)) &&
+    s_has_key_api = (api->struct_size >=
+                     (uint32_t)(offsetof(S5CoreApi, is_live_shooting_view) +
+                                sizeof(api->is_live_shooting_view))) ? 1u : 0u;
+    s_has_action_api = (api->struct_size >=
+                        (uint32_t)(offsetof(S5CoreApi, key_action_get_binding) +
+                                   sizeof(api->key_action_get_binding))) ? 1u : 0u;
+
+    if (api->struct_size >=
+        (uint32_t)(offsetof(S5CoreApi, register_deinit) + sizeof(api->register_deinit)) &&
         api->register_deinit) {
-        (void)api->register_deinit(hz_on_deinit);
+        (void)api->register_deinit(hzoom_deinit);
     }
 
-    /* 注册取景器实时等效焦距 HUD (100 ms 节拍，同步驱动 Hybrid 模式焦距轮询) */
     static const S5UiHudSpec hud_spec = {
         .plugin_fourcc = FOURCC_HZOM,
         .name          = "Hybrid Zoom HUD",
-        .refresh_ms    = 100u,
+        .refresh_ms    = 200u,
         .ctx           = 0,
         .on_render     = hz_hud_render,
         .on_key        = 0,
     };
-    if (api->ui_register_hud) {
-        s_hud_handle = api->ui_register_hud(&hud_spec);
-    }
+    s_hud_handle = api->ui_register_hud(&hud_spec);
 
-    /* 注册物理拨轮微调：在 LiveView 按住 Fn1 + 转动后拨轮实时调节裁切倍率 (仅 Crop 模式激活) */
-    if (api->struct_size >= (uint32_t)(offsetof(S5CoreApi, key_register) + sizeof(api->key_register)) &&
-        api->key_register) {
-        static const S5KeyHookSpec dial_l_spec = {
-            .plugin_fourcc = FOURCC_HZOM,
-            .key_id        = S5_KEY_ID_REAR_DIAL_L,
-            .scope_mask    = S5_KEY_SCOPE_LIVEVIEW,
-            .ev_mask       = S5_KEY_EV_PRESS | S5_KEY_EV_REPEAT,
-            .priority      = 10,
-            .ctx           = (void *)(intptr_t)(-1),
-            .on_key        = hz_on_dial_key,
-            .hold_key_id   = S5_KEY_ID_FN1,
-        };
-        static const S5KeyHookSpec dial_r_spec = {
-            .plugin_fourcc = FOURCC_HZOM,
-            .key_id        = S5_KEY_ID_REAR_DIAL_R,
-            .scope_mask    = S5_KEY_SCOPE_LIVEVIEW,
-            .ev_mask       = S5_KEY_EV_PRESS | S5_KEY_EV_REPEAT,
-            .priority      = 10,
-            .ctx           = (void *)(intptr_t)(+1),
-            .on_key        = hz_on_dial_key,
-            .hold_key_id   = S5_KEY_ID_FN1,
-        };
-        s_key_dial_l = api->key_register(&dial_l_spec);
-        s_key_dial_r = api->key_register(&dial_r_spec);
-    }
-
-    /* 注册 Luminol 中文控制面板一级标签 */
+    /* 单页 7 项中文菜单 (1/1 零滚动；工作模式永不持久化，安全开机 OFF) */
     S5UiHandle l1 = api->ui_add_l1_tab("混合变焦", FOURCC_HZOM);
     if (l1 < 0) return -10;
 
-    static const S5UiItemSpec items[9] = {
+    static const S5UiItemSpec items[7] = {
         {
             .plugin_fourcc = FOURCC_HZOM, .item_id = 1u, .kind = S5_UI_ENUM,
-            .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "变焦模式",
+            .flags = S5_UI_FLAG_HIGHLIGHT_ON,
+            .label = "工作模式",
             .enum_labels = HZ_MODE_LABELS, .enum_count = HZ_MODE_COUNT,
             .ctx = &s_mode, .get_val = hz_get_i32, .set_val = hz_set_mode,
         },
         {
             .plugin_fourcc = FOURCC_HZOM, .item_id = 2u, .kind = S5_UI_INT,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "裁切倍率/上限",
+            .label = "倍率(中键/拨轮)",
             .int_min = HZ_PCT_MIN, .int_max = HZ_PCT_MAX,
-            .int_step = HZ_PCT_STEP, .int_fast_step = 10, .int_unit = "%",
-            .ctx = &s_target_pct, .get_val = hz_get_i32, .set_val = hz_set_i32_refresh,
+            .int_step = HZ_PCT_STEP, .int_fast_step = 25,
+            .ctx = &s_target_pct, .get_val = hz_get_i32, .set_val = hz_set_target_pct,
+            .format_val = hz_fmt_target_pct,
+        },
+        {
+            /* 持久化统一交由 Luminol 全局按键动作表 (s5_key_cfg_save) 管理，避免覆盖全局按键学习结果 */
+            .plugin_fourcc = FOURCC_HZOM, .item_id = 8u, .kind = S5_UI_ENUM,
+            .flags = S5_UI_FLAG_HIGHLIGHT_ON,
+            .label = "调倍切换快捷键",
+            .enum_labels = HZ_KEY_LABELS, .enum_count = HZ_KEY_COUNT,
+            .ctx = &s_hotkey_preset, .get_val = hz_get_hotkey_preset, .set_val = hz_set_hotkey_preset,
+            .format_val = hz_fmt_hotkey,
         },
         {
             .plugin_fourcc = FOURCC_HZOM, .item_id = 3u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "混合切入点",
-            .enum_labels = HZ_START_LABELS, .enum_count = HZ_START_COUNT,
-            .ctx = &s_hybrid_start, .get_val = hz_get_i32, .set_val = hz_set_i32_refresh,
+            .label = "JPEG裁切输出",
+            .enum_labels = HZ_CROP_LABELS, .enum_count = HZ_CROP_STYLE_COUNT,
+            .ctx = &s_crop_style, .get_val = hz_get_i32, .set_val = hz_set_crop_style,
         },
         {
-            .plugin_fourcc = FOURCC_HZOM, .item_id = 4u, .kind = S5_UI_ENUM,
+            .plugin_fourcc = FOURCC_HZOM, .item_id = 4u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "底层注入管线",
-            .enum_labels = HZ_PATH_LABELS, .enum_count = 2u,
-            .ctx = &s_inject_path, .get_val = hz_get_i32, .set_val = hz_set_i32_refresh,
+            .label = "录像锁倍",
+            .ctx = &s_rec_lock, .get_val = hz_get_i32, .set_val = hz_set_rec_lock,
         },
         {
             .plugin_fourcc = FOURCC_HZOM, .item_id = 5u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "无损裁切上限保护",
-            .ctx = &s_lossless_cap, .get_val = hz_get_i32, .set_val = hz_set_i32_refresh,
+            .label = "取景角标",
+            .ctx = &s_hud_enable, .get_val = hz_get_i32, .set_val = hz_set_hud_enable,
         },
         {
-            .plugin_fourcc = FOURCC_HZOM, .item_id = 6u, .kind = S5_UI_TOGGLE,
-            .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "录像期间锁定倍率",
-            .ctx = &s_rec_lock, .get_val = hz_get_i32, .set_val = hz_set_i32_refresh,
-        },
-        {
-            .plugin_fourcc = FOURCC_HZOM, .item_id = 7u, .kind = S5_UI_TOGGLE,
-            .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "取景器等效焦距角标",
-            .ctx = &s_hud_enable, .get_val = hz_get_i32, .set_val = hz_set_i32_refresh,
-        },
-        {
-            .plugin_fourcc = FOURCC_HZOM, .item_id = 8u, .kind = S5_UI_INFO,
+            .plugin_fourcc = FOURCC_HZOM, .item_id = 6u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON | S5_UI_FLAG_LIVE,
             .refresh_ms = 200u,
-            .label = "镜头遥测(mm/倍率)",
+            .label = "镜头遥测(焦距/倍率)",
             .format_val = hz_fmt_telemetry,
-        },
-        {
-            .plugin_fourcc = FOURCC_HZOM, .item_id = 9u, .kind = S5_UI_ACTION,
-            .flags = S5_UI_FLAG_NONE,
-            .label = "重置裁切为 1.0x",
-            .on_action = hz_action_reset_1x,
         },
     };
 
-    for (uint32_t i = 0u; i < 9u; ++i) {
-        if (api->ui_register_item(l1, &items[i]) < 0) {
-            return -11;
-        }
+    hz_register_keys();
+
+    for (uint32_t i = 0u; i < 7u; ++i) {
+        if (api->ui_register_item(l1, &items[i]) < 0) return -11;
     }
 
     hz_sync_state();
     api->trace_push('Z');
-    api->log_str("[hzoom] Hybrid/Crop Zoom prototype initialized (Zero-FPU Q10)\n");
+    api->log_str("[hzoom] v2.4 Ex.Tele 8-BL (1:1 LV+JPEG + EXIF 0xA405 + 1x Reset) ready\n");
     return 0;
 }
