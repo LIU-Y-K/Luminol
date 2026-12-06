@@ -33,6 +33,8 @@ typedef struct {
 
 S5CoreState g_core_state;
 
+static void core_cold_reboot(void);
+
 static const S5CoreApi g_core_api = {
     .abi_major            = S5_PLUGIN_ABI_MAJOR,
     .struct_size          = (uint32_t)sizeof(S5CoreApi),
@@ -115,6 +117,40 @@ static const S5CoreApi g_core_api = {
     .key_learn_start          = s5_key_learn_start,
     .key_learn_cancel         = s5_key_learn_cancel,
     .key_get_last_capture     = s5_key_get_last_capture,
+    .file_validate_83         = s5_file_validate_83,
+    .fw_sha256                = s5_fw_sha256,
+    .hw_cold_reboot           = core_cold_reboot,
+    .net_set_enabled          = s5_net_set_enabled,
+    .net_is_enabled           = s5_net_is_enabled,
+    .net_get_status           = s5_net_get_status,
+    .net_tcp_listen           = s5_net_tcp_listen,
+    .net_tcp_unlisten         = s5_net_tcp_unlisten,
+    .net_tcp_connect          = s5_net_tcp_connect,
+    .net_tcp_send             = s5_net_tcp_send,
+    .net_tcp_close            = s5_net_tcp_close,
+    .net_poll                 = s5_net_poll,
+    .net_udp_open             = s5_net_udp_open,
+    .net_udp_sendto           = s5_net_udp_sendto,
+    .net_udp_close            = s5_net_udp_close,
+    .bt_set_enabled           = s5_bt_set_enabled,
+    .bt_get_status            = s5_bt_get_status,
+    .bt_register_cb           = s5_bt_register_cb,
+    .bt_unregister_cb         = s5_bt_unregister_cb,
+    .bt_hci_send              = s5_bt_hci_send,
+    .bt_scan_start            = s5_bt_scan_start,
+    .bt_scan_stop             = s5_bt_scan_stop,
+    .bt_adv_start             = s5_bt_adv_start,
+    .bt_adv_stop              = s5_bt_adv_stop,
+    .net_zc_tx_alloc          = s5_net_zc_tx_alloc,
+    .net_zc_tx_free           = s5_net_zc_tx_free,
+    .net_zc_tx_send_tcp       = s5_net_zc_tx_send_tcp,
+    .net_zc_tx_send_udp       = s5_net_zc_tx_send_udp,
+    .net_zc_rx_retain         = s5_net_zc_rx_retain,
+    .net_zc_rx_release        = s5_net_zc_rx_release,
+    .net_udp_get_port         = s5_net_udp_get_port,
+    .net_wifi_ctrl            = s5_net_wifi_ctrl,
+    .net_send_phys            = s5_net_send_phys,
+    .bt_adv_raw               = s5_bt_adv_raw,
 };
 
 static volatile S5BootstrapEnv *s_boot_env       = 0;
@@ -137,6 +173,7 @@ static void core_hook_power_off(void) {
         s5_devlink_shutdown();
         s5_ui_shutdown();
         s5_plugin_deinit_all();
+        s5_net_shutdown();
         s5_key_shutdown();
         s5_photo_shutdown();
         s5_hook_remove_all();
@@ -165,6 +202,7 @@ int core_shutdown(void) {
     s5_devlink_shutdown();
     s5_ui_shutdown();
     s5_plugin_deinit_all();
+    s5_net_shutdown();
     s5_key_shutdown();
     s5_photo_shutdown();
     s5_hook_remove_all();
@@ -172,6 +210,30 @@ int core_shutdown(void) {
     s_hk_power_off = S5_HOOK_INVALID_ID;
     s_next_power_off = 0;
     return (int)s5_hook_active_count();
+}
+
+/* Safe cold reboot: flush KV, deinit plugins, disable Linux net bridge, tear down hooks,
+ * clear SRAM warm-boot flag (0x70029CF4 = 0), then invoke native 0x06878F74. */
+static void core_cold_reboot(void) {
+    if (__sync_lock_test_and_set(&s_powering_off, 1u) != 0u) return;
+    s5_log_str("[core] cold_reboot requested\n");
+    (void)s5_kv_flush();
+    s5_devlink_shutdown();
+    s5_ui_shutdown();
+    s5_plugin_deinit_all();
+    s5_net_shutdown();
+    s5_key_shutdown();
+    s5_photo_shutdown();
+    s5_hook_remove_all();
+    s5_heap_shutdown();
+    s_hk_power_off = S5_HOOK_INVALID_ID;
+    s_next_power_off = 0;
+#ifndef S5_HOST_TEST
+    volatile uint8_t *warm_flag = (volatile uint8_t *)(uintptr_t)0x70029CF4u;
+    *warm_flag = 0u;
+    __asm__ volatile("dsb sy" ::: "memory");
+#endif
+    s5_fw_hw_reboot();
 }
 
 static void core_append_str(char *buf, uint32_t *pos, uint32_t cap, const char *s) {
@@ -229,6 +291,7 @@ int s5_devkit_main(volatile S5BootstrapEnv *env) {
     s5_heap_init();
     s5_photo_init();
     s5_key_init();
+    s5_net_init();
     s5_plugin_mgr_init(&g_core_api);
 
     g_core_state.magic = CORE_MAGIC;
@@ -241,6 +304,10 @@ int s5_devkit_main(volatile S5BootstrapEnv *env) {
     g_core_state.rc_ch4_firewall  = s5_hook_inline(VA_CH4_PROTECTED,     (void *)dummy_stub, &tmp_id, &tmp_next);
     g_core_state.rc_gate_firewall = s5_hook_inline(VA_SAFE_UPDATER_GATE, (void *)dummy_stub, &tmp_id, &tmp_next);
 
+    /* 0B. Install USB-C PTP DevLink hook BEFORE plugins so DevLink always anchors the
+     *     bottom of any chained 0x07F6943E PTP plugin hook and self-heals via poll. */
+    s5_devlink_init();
+
     /* 1. Load ONLY plugins explicitly listed in A:\MODS\LIST.TXT in exact order!
      *    Each plugin's s5_plugin_init(api) registers its hooks AND UI widgets/pages/HUDs. */
     g_core_state.plugins_loaded = s5_plugin_mgr_load_list();
@@ -252,9 +319,6 @@ int s5_devkit_main(volatile S5BootstrapEnv *env) {
     /* 3. Install pure-C dynamic UI hooks (Online Manual 0x0685942A, 4-way phys key
      *    anti-penetration, soft key, poll ticker, eglSwapBuffers, & self-healing postboot1). */
     s5_ui_install_hooks();
-
-    /* 3B. Install USB-C PTP DevLink hook (09_postboot5 @ 0x07F6943E, self-healing via poll ticker). */
-    s5_devlink_init();
 
     /* 4. Install tail power-off / dram_sleep teardown hook (0x0644F9BE) so warm reboots
      *    (power switch OFF -> ON without pulling battery) cleanly unload hooks & reload SD! */

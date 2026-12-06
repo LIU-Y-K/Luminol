@@ -24,9 +24,9 @@
 #define S5_UI_CFG_MAGIC           0x4B443553u /* "S5DK" */
 #define S5_UI_CFG_VERSION         1u
 
-#define S5_UI_MAX_PAGES           24u
-#define S5_UI_MAX_ITEMS           96u
-#define S5_UI_MAX_HUDS            8u
+#define S5_UI_MAX_PAGES           40u
+#define S5_UI_MAX_ITEMS          192u
+#define S5_UI_MAX_HUDS           16u
 #define S5_UI_NAV_DEPTH           3u
 #define S5_UI_ROWS_PER_PAGE       7u         /* No bottom footer bar -> 7 crisp rows fit cleanly */
 #define S5_UI_RAIL_ROWS_MAX       7u         /* Visible slots per vertical L1/L2 rail */

@@ -656,9 +656,11 @@ void s5_devlink_poll_heal(void) {
 #ifndef S5_HOST_TEST
     if (s_custom_tr) return;
     /* 09_postboot5.bin (0x07F07000) is loaded asynchronously by TID 254.
-     * Wait until exact stock instruction `bl 0x07F81578` (0xF89BF018) is present! */
+     * Trigger when exact stock `bl 0x07F81578` (0xF89BF018) is present, or when a
+     * plugin has already chained a Thumb-2 BL at S5_VA_PTP_MSG_CALLSITE. */
     uint32_t w = *(const volatile uint32_t *)(uintptr_t)S5_VA_PTP_MSG_CALLSITE;
-    if (w == S5_PTP_MSG_CALLSITE_STOCK) {
+    if (w == S5_PTP_MSG_CALLSITE_STOCK ||
+        (s_hk_ptp == S5_HOOK_INVALID_ID && (w & 0xD000F800u) == 0xD000F000u)) {
         int was_hooked = (s_hk_ptp != S5_HOOK_INVALID_ID);
         if (was_hooked) {
             (void)s5_hook_remove(s_hk_ptp);

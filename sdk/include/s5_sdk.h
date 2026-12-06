@@ -47,6 +47,7 @@ int s5_file_write_all(const char *path, const void *data, uint32_t len);
 int s5_file_read_chunk(const char *path, uint32_t offset, void *dst, uint32_t max_len,
                        uint32_t *out_read, uint32_t *out_eof);
 int s5_file_read_all(const char *path, void *dst, uint32_t max_len, uint32_t *out_read);
+int s5_file_validate_83(const char *path);
 int s5_dir_list(const char *dir_path, s5_dir_cb cb, void *ctx);
 
 void s5_gfx_rect_rgba8(int32_t x, int32_t y, int32_t w, int32_t h,

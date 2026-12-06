@@ -747,8 +747,10 @@ int s5_plugin_hot_load(const char *name, const uint8_t *s5p_buf, uint32_t s5p_le
     if (rc != 0) {
         s5_key_release_owner((int32_t)slot);
         s5_photo_release_owner((int32_t)slot);
-        (void)s5_hook_remove_owner((int32_t)slot);
+        uint32_t removed_hooks = s5_hook_remove_owner((int32_t)slot);
         s5_ui_rollback_owner((int32_t)slot);
+        if (removed_hooks > 0u)
+            s5_yield_ms(40u);
         (void)s5_heap_free_owner((int32_t)slot);
         __builtin_memset((void *)(uintptr_t)load_base, 0, alloc_size);
         s5_icache_sync_smp(load_base, alloc_size);

@@ -408,6 +408,57 @@ static int is_fat83_char(char c) {
     return 0;
 }
 
+int s5_file_validate_83(const char *path) {
+    if (!path) return S5_ERR_INVAL;
+    if (!((path[0] == 'A' || path[0] == 'B') && path[1] == ':' && path[2] == '\\'))
+        return S5_ERR_INVAL;
+    uint32_t total_len = 0u;
+    while (path[total_len]) {
+        if (++total_len >= 64u) return S5_ERR_INVAL;
+    }
+    const char *p = path + 3;
+    if (*p == '\0') return S5_ERR_INVAL;
+    while (*p) {
+        const char *seg_start = p;
+        uint32_t base_len = 0u, ext_len = 0u;
+        int in_ext = 0;
+        while (*p && *p != '\\') {
+            if (*p == '/') return S5_ERR_INVAL;
+            if (*p == '.') {
+                if (in_ext || base_len == 0u) return S5_ERR_INVAL;
+                in_ext = 1;
+            } else {
+                if (!is_fat83_char(*p)) return S5_ERR_INVAL;
+                if (!in_ext) {
+                    if (++base_len > 8u) return S5_ERR_INVAL;
+                } else {
+                    if (++ext_len > 3u) return S5_ERR_INVAL;
+                }
+            }
+            p++;
+        }
+        if (base_len == 0u) return S5_ERR_INVAL;
+        if (in_ext && ext_len == 0u) return S5_ERR_INVAL; /* Reject trailing dot (e.g. A:\FOO.) */
+        /* Defense-in-depth: NEVER allow creating/accessing factory-mode MC801E.UPD */
+        if (base_len == 6u && ext_len == 3u) {
+            static const char k_mc801e[] = "MC801E.UPD";
+            int is_factory_upd = 1;
+            for (uint32_t i = 0u; i < 10u; ++i) {
+                char c = seg_start[i];
+                if (c >= 'a' && c <= 'z') c = (char)(c - ('a' - 'A'));
+                if (c != k_mc801e[i]) { is_factory_upd = 0; break; }
+            }
+            if (is_factory_upd) return S5_ERR_INVAL;
+        }
+        if (*p == '\\') {
+            if (in_ext) return S5_ERR_INVAL; /* Directory segments must not have extension */
+            p++;
+            if (*p == '\0') return S5_ERR_INVAL;
+        }
+    }
+    return S5_OK;
+}
+
 /* Native 20-byte specification struct for s5_fw_fs_find_first (0x065D3C72) */
 typedef struct {
     const char *pattern;
@@ -472,8 +523,10 @@ int s5_dir_list(const char *dir_path, s5_dir_cb cb, void *ctx) {
     if (!((dir_path[0] == 'A' || dir_path[0] == 'B') && dir_path[1] == ':' && dir_path[2] == '\\'))
         return S5_ERR_INVAL;
 
-    /* Validate FAT32 strict 8.3 directory segments and build "<dir>\*" within 63 chars
-     * (stock 0x063E9110 copies "A:" + pattern into a fixed 64-byte stack buffer!) */
+    /* Validate FAT32 strict 8.3 directory segments and build "<dir>\*.*" within 63 chars
+     * (stock 0x063E9110 copies "A:" + pattern into a fixed 64-byte stack buffer;
+     *  on <=32 GB FAT32 SDHC, "*" matches extensionless dirs only whereas "*.*"
+     *  matches both dirs and files uniformly on FAT32 and exFAT!) */
     char pat[64];
     pat[0] = dir_path[0];
     pat[1] = ':';
@@ -483,7 +536,7 @@ int s5_dir_list(const char *dir_path, s5_dir_cb cb, void *ctx) {
     while (*p) {
         uint32_t seg = 0u;
         while (*p && *p != '\\') {
-            if (!is_fat83_char(*p) || ++seg > 8u || plen + 3u >= sizeof(pat))
+            if (!is_fat83_char(*p) || ++seg > 8u || plen + 5u >= sizeof(pat))
                 return S5_ERR_INVAL;
             pat[plen++] = *p++;
         }
@@ -494,9 +547,12 @@ int s5_dir_list(const char *dir_path, s5_dir_cb cb, void *ctx) {
         }
     }
     if (pat[plen - 1u] != '\\') {
-        if (plen + 2u >= sizeof(pat)) return S5_ERR_INVAL;
+        if (plen + 4u >= sizeof(pat)) return S5_ERR_INVAL;
         pat[plen++] = '\\';
     }
+    if (plen + 3u >= sizeof(pat)) return S5_ERR_INVAL;
+    pat[plen++] = '*';
+    pat[plen++] = '.';
     pat[plen++] = '*';
     pat[plen]   = '\0';
 

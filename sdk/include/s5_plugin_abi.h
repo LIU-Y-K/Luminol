@@ -9,6 +9,8 @@
 #include "s5_photo_abi.h"
 #include "s5_key_abi.h"
 #include "s5_fs_abi.h"
+#include "s5_net_abi.h"
+#include "s5_bt_abi.h"
 
 /* ============================================================================
  * Lumix DC-S5 Relocatable Plugin ABI ("S5P1" / Core API v2) — Strictly Explicit LIST.TXT Only
@@ -38,10 +40,6 @@
 /* Real-HW verified 07_postboot3 tail cave (0x079FC000..0x07EE6FFF, 4.92 MiB RW, 0B NAND patch) */
 #define S5_PB3_BASE_ADDR           0x07707000u  /* 07_postboot3.bin cached Low-VA load base */
 #define S5_PB3_LOAD_MAGIC          0x44414F4Cu  /* "LOAD" header magic once TID 254 loads postboot3 */
-#define S5_CAVE_SFX_POOL_ADDR      0x079FC000u  /* 3.50 MiB (3,670,016 B): 28-slot native 48 kHz SFX pool */
-#define S5_CAVE_SFX_POOL_SIZE      0x00380000u
-#define S5_CAVE_MENUBG_POOL_ADDR   0x07D7C000u  /* 1.42 MiB (1,486,848 B): Luminol menu wallpaper pixel pool */
-#define S5_CAVE_MENUBG_POOL_SIZE   0x0016B000u
 #define S5_PLUGIN_ARENA_SEG_COUNT  3u
 #define S5_PLUGIN_ARENA_TOTAL_SIZE (S5_PLUGIN_ARENA_SIZE + S5_PLUGIN_ARENA1_SIZE + S5_PLUGIN_ARENA2_SIZE) /* 1,012 KB */
 #define S5_PLUGIN_MAX_COUNT        16u
@@ -180,6 +178,50 @@ typedef struct {
     int              (*key_learn_start)(s5_key_learn_cb_fn cb, void *ctx);
     void             (*key_learn_cancel)(void);
     int              (*key_get_last_capture)(S5KeyCaptureInfo *out_cap);
+    /* FAT32-8.3 Validator + Native SHA-256 + Hardware Cold Reboot */
+    int           (*file_validate_83)(const char *path);
+    void          (*fw_sha256)(const void *data, uint32_t len, uint8_t *out32);
+    void          (*hw_cold_reboot)(void);
+    /* General-Purpose Cross-CPU Network Layer (0 overhead when disabled) */
+    int           (*net_set_enabled)(int enable);
+    int           (*net_is_enabled)(void);
+    int           (*net_get_status)(S5NetStatus *out);
+    int           (*net_tcp_listen)(uint16_t port, s5_net_accept_cb on_accept, s5_net_event_cb on_event, void *ctx);
+    int           (*net_tcp_unlisten)(int32_t listener_id);
+    int           (*net_tcp_connect)(uint32_t ipv4_be, uint16_t port, s5_net_event_cb on_event, void *ctx);
+    int           (*net_tcp_send)(int32_t conn_id, const void *data, uint32_t len);
+    int           (*net_tcp_close)(int32_t conn_id);
+    int           (*net_poll)(void);
+    /* UDP Datagram Socket API (for KCP, DTLS-SRTP, live telemetry, LAN discovery, NTP, etc.) */
+    int           (*net_udp_open)(uint16_t local_port, uint32_t flags, s5_net_udp_cb on_event, void *ctx);
+    int           (*net_udp_sendto)(int32_t udp_id, uint32_t peer_ipv4_be, uint16_t peer_port,
+                                    const void *data, uint32_t len);
+    int           (*net_udp_close)(int32_t udp_id);
+    /* First-Class Cross-CPU Bluetooth Layer API (MT6630 /dev/stpbt HCI + BLE/Classic Discovery/Adv) */
+    int           (*bt_set_enabled)(int enable, uint32_t flags);
+    int           (*bt_get_status)(S5BtStatus *out);
+    int           (*bt_register_cb)(s5_bt_event_cb on_event, void *ctx);
+    int           (*bt_unregister_cb)(int32_t handle);
+    int           (*bt_hci_send)(const uint8_t *h4_pkt, uint32_t len);
+    int           (*bt_scan_start)(uint8_t active, uint16_t interval_ms, uint16_t window_ms, uint8_t mode);
+    int           (*bt_scan_stop)(void);
+    int           (*bt_adv_start)(const char *name, const uint8_t *mfg_data, uint8_t mfg_len, uint16_t interval_ms);
+    int           (*bt_adv_stop)(void);
+    /* Plan A: Fixed-Slot Zero-Copy Packet Pool API (64 x 2 KiB TX + 64 x 2 KiB RX) */
+    void         *(*net_zc_tx_alloc)(int32_t *out_slot);
+    void          (*net_zc_tx_free)(int32_t slot_id);
+    int           (*net_zc_tx_send_tcp)(int32_t slot_id, int32_t conn_id, uint32_t len);
+    int           (*net_zc_tx_send_udp)(int32_t slot_id, int32_t udp_id, uint32_t peer_ipv4_be,
+                                        uint16_t peer_port, uint32_t len);
+    int           (*net_zc_rx_retain)(const void *buf);
+    void          (*net_zc_rx_release)(int32_t slot_id);
+    /* Network v2 extensions: UDP bound port query, standalone AP control, Plan B phys TX, raw BLE ADV/ScanRsp */
+    uint16_t      (*net_udp_get_port)(int32_t udp_id);
+    int           (*net_wifi_ctrl)(const S5NetWifiCtrlReq *req);
+    int           (*net_send_phys)(int32_t handle, const S5NetSendPhysDesc *desc);
+    int           (*bt_adv_raw)(uint8_t connectable, uint16_t interval_ms,
+                                const uint8_t *adv_data, uint8_t adv_len,
+                                const uint8_t *scan_rsp, uint8_t scan_rsp_len);
 } S5CoreApi;
 
 typedef int  (*s5_plugin_init_fn)(const S5CoreApi *api); /* return 0=ok */

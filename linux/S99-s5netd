@@ -1,0 +1,15 @@
+#!/bin/sh
+# Luminol DC-S5 Network Bridge (zero CPU/RAM/socket overhead until explicitly enabled by RTOS)
+case "$1" in
+  start)
+    if [ -x /usr/pvc/bin/s5netd ] && ! pgrep -x s5netd >/dev/null 2>&1; then
+      /usr/pvc/bin/s5netd >/dev/null 2>&1 &
+    fi
+    ;;
+  stop)
+    pkill -x s5netd 2>/dev/null || true
+    ;;
+  *)
+    ;;
+esac
+exit 0

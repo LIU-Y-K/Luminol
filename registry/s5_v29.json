@@ -26,8 +26,8 @@
       "low_tramp_pool":    { "addr": "0x07204000", "size": "0x00001000", "owner": "sd_module",             "desc": "Low-VA Dynamic Hook Trampoline Pool (128 x 32B RWX = S5_HOOK_MAX_SITES)" },
       "plugin_arena":      { "addr": "0x07205000", "size": "0x00062000", "owner": "sd_module",             "desc": "Plugin Arena 0 primary (392KB RWX; total 3-segment arena = 1,012KB + 256KB DevLink stage)" },
       "high_tramp_pool":   { "addr": "0x879F7900", "size": "0x00004000", "owner": "sd_module",             "desc": "High-VA Dynamic Hook Trampoline Pool in 07_postboot3 RWX RAM (0B NAND patch!)" },
-      "cave_sfx_pool":     { "addr": "0x079FC000", "size": "0x00380000", "owner": "plugin_sfx",            "desc": "Real-HW verified 07_postboot3 tail cave (3.50 MiB RW): 28-slot native 48 kHz custom SFX PCM pool" },
-      "cave_menubg_pool":  { "addr": "0x07D7C000", "size": "0x0016B000", "owner": "plugin_menubg",         "desc": "Real-HW verified 07_postboot3 tail cave (1.42 MiB RW): 960x640 RGB565 official menu wallpaper pool" }
+      "s5_net_shm":        { "addr": "0x87A00000", "size": "0x00060000", "owner": "s5_net",                "desc": "Cross-CPU s5_net/s5_bt 384 KiB shared-memory ring + Plan A zero-copy pool (07_postboot3 tail cave)" },
+      "pb3_heap_fallback": { "addr": "0x07A60000", "size": "0x00487000", "owner": "s5_heap",               "desc": "07_postboot3 tail cave fallback heap (4.53 MiB RW, strictly after s5_net_shm)" }
     }
   },
   "protected_regions": [
@@ -160,6 +160,11 @@
     { "name": "s5_fw_dram_get_size",      "domain": "program",   "addr": "0x067E310C", "isa": "thumb", "kind": "func", "ret": "uint32_t", "args": "uint32_t handle", "group": "mem" },
     { "name": "s5_fw_memcmp",             "domain": "program",   "addr": "0x0672D660", "isa": "thumb", "kind": "func", "ret": "int",      "args": "const void *a, const void *b, uint32_t n", "group": "libc" },
     { "name": "s5_fw_sha256",             "domain": "program",   "addr": "0x068C3384", "isa": "thumb", "kind": "func", "ret": "void",     "args": "const void *data, uint32_t len, uint8_t *out32", "group": "crypto" },
+    { "name": "s5_fw_hw_reboot",          "domain": "program",   "addr": "0x06878F74", "isa": "thumb", "kind": "func", "ret": "void",     "args": "void", "group": "hw" },
+    { "name": "s5_fw_pmic_gpio_set",      "domain": "program",   "addr": "0x06549C14", "isa": "thumb", "kind": "func", "ret": "uint32_t", "args": "uint32_t mask, uint32_t val", "group": "hw" },
+    { "name": "s5_fw_wlan_pwr_rail",      "domain": "program",   "addr": "0x06745B84", "isa": "thumb", "kind": "func", "ret": "uint32_t", "args": "uint32_t on", "group": "hw" },
+    { "name": "s5_fw_icc_write",          "domain": "program",   "addr": "0x068DA728", "isa": "thumb", "kind": "func", "ret": "int32_t",  "args": "uint16_t dst_ch_id, const void *buf, uint32_t len, int32_t timeout", "group": "ipc" },
+    { "name": "s5_fw_icc_reg_cb",         "domain": "program",   "addr": "0x068DA7B0", "isa": "thumb", "kind": "func", "ret": "int32_t",  "args": "uint16_t local_ch_id, void *cb", "group": "ipc" },
 
     { "name": "s5_fw_text_create_path",     "domain": "postboot1", "addr": "0x072A09B6", "isa": "thumb", "kind": "func", "ret": "uint32_t",         "args": "const uint8_t *desc, const char *utf8", "group": "gfx" },
     { "name": "s5_fw_text_release_path",    "domain": "postboot1", "addr": "0x072A09BE", "isa": "thumb", "kind": "func", "ret": "void",             "args": "uint32_t path", "group": "gfx" },
@@ -217,6 +222,8 @@
     { "id": "egl_destroy_ctx_prologue",   "domain": "program",   "addr": "0x064C33EE", "kind": "inline_prologue", "expected_hex": "2de9f047" },
     { "id": "egl_swap_prologue",          "domain": "program",   "addr": "0x064C3CDA", "kind": "inline_prologue", "expected_hex": "2de9f041" },
     { "id": "power_off_dram_sleep_prologue","domain": "program", "addr": "0x0644F9BE", "kind": "inline_prologue", "expected_hex": "2de9f047" },
+    { "id": "power_off_s4_save_call",     "domain": "program",   "addr": "0x066C0D9C", "kind": "bl_callsite",     "expected_target": "0x06839C02", "note": "Committed Power-Off State 4 (0x066C0C4A) pre-EEPROM save BL after lens retract & msg 0x36 mode stop" },
+    { "id": "power_off_s6_save_call",     "domain": "program",   "addr": "0x066C113C", "kind": "bl_callsite",     "expected_target": "0x06839C02", "note": "Committed Power-Off State 6 (0x066C10DA) fast/direct power-off pre-EEPROM save BL" },
     { "id": "pb1_wfm_update_call",        "domain": "postboot1", "addr": "0x0727BEC2", "kind": "bl_callsite",     "expected_target": "0x0733E5C8" },
     { "id": "pb1_page_compose_0",         "domain": "postboot1", "addr": "0x072895F8", "kind": "bl_callsite",     "expected_target": "0x072890D8" },
     { "id": "pb1_page_compose_1",         "domain": "postboot1", "addr": "0x0728962E", "kind": "bl_callsite",     "expected_target": "0x072890D8" },

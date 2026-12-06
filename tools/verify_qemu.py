@@ -760,8 +760,8 @@ def make_hle(virtual_sd: dict[str, bytes], vg: OpenVGCanvas | None = None):
             full_pat = pat
         else:
             full_pat = ("A:" if drv == 1 else "B:") + pat
-        assert len(full_pat) <= 63 and full_pat.endswith("*"), f"Invalid find pattern: {full_pat!r}"
-        prefix = full_pat[:-1]
+        assert len(full_pat) <= 63 and (full_pat.endswith("*.*") or full_pat.endswith("*")), f"Invalid find pattern: {full_pat!r}"
+        prefix = full_pat[:-3] if full_pat.endswith("*.*") else full_pat[:-1]
         pfx_u = prefix.upper()
 
         dirs: dict[str, str] = {}

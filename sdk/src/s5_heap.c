@@ -14,8 +14,8 @@
 #define S5_DRAM_BANK0_HI        0x40000000u /* Exclusive end of Bank 0 Cached RWX */
 #define S5_DRAM_TAG_BANK0       1u          /* Class 0: upward from Superblock 0 (Bank 0 Cached) */
 
-#define S5_PB3_FALLBACK_ADDR    0x079FC000u /* 0x079FC000..0x07EE6FFF = 4.92 MiB RW */
-#define S5_PB3_FALLBACK_SIZE    0x004EB000u /* 5,156,864 B (3.50 MiB + 1.42 MiB unified) */
+#define S5_PB3_FALLBACK_ADDR    0x07A60000u /* 0x07A60000..0x07EE6FFF = 4.53 MiB RW (clears 384K s5_net SHM @ 0x07A00000) */
+#define S5_PB3_FALLBACK_SIZE    0x00487000u /* 4,747,264 B */
 
 #define S5_HEAP_PERSIST_ADDR    S5_APP_STATE_ADDR /* 0x07200000 (survives dram_sleep!) */
 #define S5_HEAP_PERSIST_MAGIC   0x50483553u       /* "S5HP" */

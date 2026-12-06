@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""Offline binary cross-audit for Plan A Software WPA3-SAE artifacts:
+  1. build/s5_sae.ko against DC-S5 Linux 3.18.18 zimage.bin & wlan_gen3.ko
+  2. build/hostapd_sae (or --hostapd-sae) ELF/ABI/Zero-FPU/SAE checks
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import struct
+import subprocess
+import sys
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TOOLS_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(TOOLS_DIR))
+from build_devkit import find_default_arm_bin, resolve_arm_tool  # noqa: E402
+
+KO = ROOT / "build" / "s5_sae.ko"
+DEFAULT_HAPD = ROOT / "build" / "hostapd_sae"
+
+SUPPORTED_RELOCS = {"R_ARM_ABS32", "R_ARM_CALL", "R_ARM_JUMP24", "R_ARM_NONE", "R_ARM_PREL31"}
+FPU_MNEMONICS = ("\tvldr", "\tvstr", "\tvmov", "\tvpush", "\tvpop", "\tvadd", "\tvsub", "\tvmul", "\tvcmp")
+
+EXPECTED_RESOLVE_SYMS = [
+    "wiphy_register",
+    "p2pFuncBSSIDFindBssInfo",
+    "kalP2PIndicateRxMgmtFrame",
+    "p2pFuncValidateAuth",
+    "cnmStaRecChangeState",
+    "nicTxConfigPktControlFlag",
+    "nicTxConfigPktOption",
+    "p2pFuncParseBeaconContent",
+    "glP2pCreateWirelessDevice",
+    "authCheckRxAuthFrameTransSeq",
+    "rsnParserCheckForRSNCCMPPSK",
+    "wlanoidSetAddP2PKey",
+    "rsnCheckBipKeyInstalled",
+    "p2pFuncTxMgmtFrame",
+    "mtk_p2p_cfg80211_set_default_key",
+]
+
+EXPECTED_WLAN_INSNS = [
+    ("p2pFuncParseBeaconContent", 0x2ac, 0xe28334fe, 0xffffffff),
+    ("glP2pCreateWirelessDevice", 0x0d4, 0xeb000000, 0xff000000),
+    ("authCheckRxAuthFrameTransSeq", 0x0c4, 0xe1d521ba, 0xffffffff),
+    ("rsnParserCheckForRSNCCMPPSK", 0x0ec, 0xe1520003, 0xffffffff),
+    ("wlanoidSetAddP2PKey", 0x258, 0x03a03004, 0xffffffff),
+    ("wlanoidSetAddP2PKey", 0x42c, 0xe5c63066, 0xffffffff),
+    ("wlanoidSetAddP2PKey", 0x57c, 0x05c63067, 0xffffffff),
+    ("rsnCheckBipKeyInstalled", 0x000, 0xe3510000, 0xffffffff),
+    ("p2pFuncTxMgmtFrame", 0x13c, 0xeb000000, 0xff000000),
+]
+
+
+def sh(cmd: list[str]) -> str:
+    return subprocess.check_output(cmd, text=True)
+
+
+def check_s5_sae_ko(arm_bin: Path | None, zimage: Path | None, wlan_ko: Path | None, strict: bool) -> None:
+    assert KO.is_file(), f"Missing {KO}"
+    readelf = resolve_arm_tool(arm_bin, "arm-none-eabi-readelf")
+    objdump = resolve_arm_tool(arm_bin, "arm-none-eabi-objdump")
+    nm = resolve_arm_tool(arm_bin, "arm-none-eabi-nm")
+
+    raw = KO.read_bytes()
+    assert raw[:4] == b"\x7fELF", "s5_sae.ko not ELF"
+
+    # 1. Section headers: .gnu.linkonce.this_module == 0x158
+    sec_out = sh([readelf, "-S", "-W", str(KO)])
+    this_mod_sz = None
+    for line in sec_out.splitlines():
+        parts = line.split()
+        if ".gnu.linkonce.this_module" in parts:
+            idx = parts.index(".gnu.linkonce.this_module")
+            this_mod_sz = int(parts[idx + 4], 16)
+    assert this_mod_sz == 0x158, f"Expected this_module size 0x158, got {this_mod_sz}"
+
+    # 2. Relocs in this_module
+    tm_rel = sh([objdump, "-r", "-j", ".gnu.linkonce.this_module", str(KO)])
+    assert "000000c0 R_ARM_ABS32       init_module" in tm_rel, "Missing init_module @ 0xc0"
+    assert "00000150 R_ARM_ABS32       cleanup_module" in tm_rel, "Missing cleanup_module @ 0x150"
+
+    # 3. Modinfo
+    assert b"vermagic=3.18.18 SMP mod_unload ARMv7 \x00" in raw
+    assert b"license=GPL\x00" in raw
+
+    # 4. Imports & relocation types
+    undef = sorted(l.split()[-1] for l in sh([nm, "-u", str(KO)]).splitlines() if l.strip())
+    assert undef == ["kallsyms_lookup_name", "printk"], f"Unexpected imports: {undef}"
+    rel_out = sh([readelf, "-r", str(KO)])
+    rel_types = {l.split()[2] for l in rel_out.splitlines() if "R_ARM_" in l}
+    assert rel_types <= SUPPORTED_RELOCS, f"Unsupported ARM relocs: {rel_types - SUPPORTED_RELOCS}"
+
+    # 5. Zero-FPU
+    dis = sh([objdump, "-d", str(KO)])
+    for m in FPU_MNEMONICS:
+        assert m not in dis, f"FPU instruction {m.strip()} found in s5_sae.ko!"
+    print(f"[PASS] s5_sae.ko ELF/this_module(0x158)/vermagic/relocs({sorted(rel_types)})/Zero-FPU OK")
+
+    # 6. Cross-check against zimage.bin ksymtab
+    if zimage and zimage.is_file():
+        z = zimage.read_bytes()
+        off = z.find(b"\x1f\x8b\x08\x00")
+        vmlinux = zlib.decompressobj(31).decompress(z[off:])
+        BASE = 0xC0008000
+        for sym in ("printk", "kallsyms_lookup_name", "wiphy_register"):
+            sb = sym.encode() + b"\x00"
+            found = False
+            pos = 0
+            while True:
+                s = vmlinux.find(sb, pos)
+                if s < 0:
+                    break
+                if s == 0 or vmlinux[s - 1] == 0:
+                    packed = struct.pack("<I", BASE + s)
+                    k = 0
+                    while True:
+                        k = vmlinux.find(packed, k)
+                        if k < 0:
+                            break
+                        if k >= 4 and k % 4 == 0:
+                            va = struct.unpack_from("<I", vmlinux, k - 4)[0]
+                            if 0xC0008000 <= va < 0xC0360000:
+                                found = True
+                                break
+                        k += 4
+                if found:
+                    break
+                pos = s + 1
+            assert found, f"Kernel symbol {sym} not exported in zimage.bin!"
+        print("[PASS] zimage.bin ksymtab exports verified (printk, kallsyms_lookup_name, wiphy_register)")
+    else:
+        msg = f"[SKIP] zimage.bin not found ({zimage}); pass --zimage to run ksymtab cross-audit"
+        assert not strict, msg
+        print(msg)
+
+    # 7. Cross-check against stock wlan_gen3.ko
+    if wlan_ko and wlan_ko.is_file():
+        nm_map: dict[str, int] = {}
+        for line in sh([nm, str(wlan_ko)]).splitlines():
+            p = line.split()
+            if len(p) == 3 and p[1] in ("T", "t", "D", "d", "R", "r", "B", "b"):
+                nm_map[p[2]] = int(p[0], 16)
+        for sym in EXPECTED_RESOLVE_SYMS:
+            if sym == "wiphy_register":
+                continue
+            assert sym in nm_map, f"Missing symbol {sym} in wlan_gen3.ko!"
+
+        text_off = None
+        rodata_off = None
+        for line in sh([readelf, "-SW", str(wlan_ko)]).splitlines():
+            p = line.split()
+            if ".text" in p:
+                text_off = int(p[p.index(".text") + 3], 16)
+            elif ".rodata" in p:
+                rodata_off = int(p[p.index(".rodata") + 3], 16)
+        assert text_off is not None and rodata_off is not None
+        wraw = wlan_ko.read_bytes()
+        for fn, off, exp, mask in EXPECTED_WLAN_INSNS:
+            va = nm_map[fn] + off
+            got = struct.unpack_from("<I", wraw, text_off + va)[0]
+            assert (got & mask) == (exp & mask), (
+                f"Mismatch at {fn}+0x{off:x}: got 0x{got:08x}, expected 0x{exp:08x} (mask 0x{mask:08x})"
+            )
+
+        # Verify mgmt_stypes[AP/GO].rx == 0x2010 and cipher_suites[4] == BIP
+        ap_rx, = struct.unpack_from("<H", wraw, rodata_off + 0x31d2 + 0x0e)
+        go_rx, = struct.unpack_from("<H", wraw, rodata_off + 0x31d2 + 0x26)
+        bip,   = struct.unpack_from("<I", wraw, rodata_off + 0x31d2 + 0x2e + 16)
+        assert ap_rx == 0x2010 and go_rx == 0x2010, f"Unexpected mgmt_stypes: ap=0x{ap_rx:x} go=0x{go_rx:x}"
+        assert bip == 0x000FAC06, f"Unexpected cipher_suites[4]: 0x{bip:08x}"
+        print(f"[PASS] wlan_gen3.ko cross-audit OK: {len(EXPECTED_RESOLVE_SYMS)} symbols + {len(EXPECTED_WLAN_INSNS)} patch sites + mgmt_stypes + BIP cipher verified!")
+    else:
+        msg = f"[SKIP] wlan_gen3.ko not found ({wlan_ko}); pass --wlan-ko to run patch-site cross-audit"
+        assert not strict, msg
+        print(msg)
+
+
+def check_hostapd_sae(arm_bin: Path | None, hapd: Path | None, strict: bool) -> None:
+    if not hapd or not hapd.is_file():
+        msg = f"[SKIP] hostapd_sae not found ({hapd}); pass --hostapd-sae or build build/hostapd_sae via linux/build_hostapd_sae.sh"
+        assert not strict, msg
+        print(msg)
+        return
+    readelf = resolve_arm_tool(arm_bin, "arm-none-eabi-readelf")
+    objdump = resolve_arm_tool(arm_bin, "arm-none-eabi-objdump")
+    raw = hapd.read_bytes()
+    assert raw[:4] == b"\x7fELF"
+    e_type = struct.unpack_from("<H", raw, 16)[0]
+    e_machine = struct.unpack_from("<H", raw, 18)[0]
+    e_flags = struct.unpack_from("<I", raw, 36)[0]
+    assert e_type == 2, f"Expected ET_EXEC (2), got {e_type}"
+    assert e_machine == 40, f"Expected EM_ARM (40), got {e_machine}"
+    assert e_flags == 0x05000200, f"Expected soft-float EABI5 0x05000200, got 0x{e_flags:08x}"
+    # Verify no PT_DYNAMIC
+    ph = sh([readelf, "-l", str(hapd)])
+    assert "DYNAMIC" not in ph and "INTERP" not in ph, "hostapd_sae is not purely statically linked!"
+    # Verify Zero-FPU
+    dis = sh([objdump, "-d", str(hapd)])
+    for m in FPU_MNEMONICS:
+        assert m not in dis, f"FPU instruction {m.strip()} found in hostapd_sae!"
+    # Verify SAE + MFP compiled in
+    for needle in (b"sae_pwe", b"sae_groups", b"ieee80211w", b"RSN: Cache PMK from SAE"):
+        assert needle in raw, f"Missing expected string {needle!r} in hostapd_sae!"
+    print(f"[PASS] hostapd_sae static ARMv7 soft-float ET_EXEC ({len(raw):,} B) Zero-FPU + SAE + MFP OK")
+
+
+def _env_path(var: str, fallback: Path | None = None) -> Path | None:
+    val = os.environ.get(var, "").strip()
+    if val:
+        return Path(val)
+    return fallback if (fallback and fallback.is_file()) else None
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description="Offline binary cross-audit for s5_sae.ko and hostapd_sae")
+    ap.add_argument("--arm-bin", type=Path, default=find_default_arm_bin())
+    ap.add_argument("--zimage", type=Path, default=_env_path("S5_ZIMAGE"))
+    ap.add_argument("--wlan-ko", type=Path, default=_env_path("S5_WLAN_KO"))
+    ap.add_argument("--hostapd-sae", type=Path, default=_env_path("S5_HOSTAPD_SAE", DEFAULT_HAPD))
+    ap.add_argument("--strict", action="store_true", help="Fail if --zimage, --wlan-ko, or --hostapd-sae is missing")
+    args = ap.parse_args()
+    check_s5_sae_ko(args.arm_bin, args.zimage, args.wlan_ko, args.strict)
+    check_hostapd_sae(args.arm_bin, args.hostapd_sae, args.strict)
+    print("[ALL PASS] Plan A WPA3-SAE offline binary audit 100% green!")

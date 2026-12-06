@@ -186,14 +186,20 @@ function cmdUnpack(inBin, outDir, indices) {
   console.log(`[PASS] Unpacked ${indices.length} verified components from ${path.basename(inBin)} -> ${outDir}`);
 }
 
-function cmdPack(baseBin, progPath, pb3Path, osdPath, outBin, versionBcd, verifierPath) {
+function cmdPack(baseBin, progPath, pb3Path, osdPath, rootfs1Path, outBin, versionBcd, verifierPath) {
   const raw = Buffer.from(fs.readFileSync(baseBin));
-  const progPlain = fs.readFileSync(progPath);
+  const progPlain = progPath ? fs.readFileSync(progPath) : null;
   const pb3Plain = pb3Path ? fs.readFileSync(pb3Path) : null;
   const osdPlain = osdPath ? fs.readFileSync(osdPath) : null;
+  const rfs1Plain = rootfs1Path ? fs.readFileSync(rootfs1Path) : null;
 
   // 1. Verify 0x070F8000 In-Camera Safe-To-Flash gate is 100% preserved byte-for-byte!
-  const gateSlice = progPlain.subarray(GATE_VA - PROG_BASE_LOW, GATE_VA - PROG_BASE_LOW + GATE_SIZE);
+  let progForCheck = progPlain;
+  if (!progForCheck) {
+    const rec3 = parseEntry(raw, 3);
+    progForCheck = aes5Decrypt(raw.subarray(rec3.off, rec3.off + rec3.size), rec3.iv);
+  }
+  const gateSlice = progForCheck.subarray(GATE_VA - PROG_BASE_LOW, GATE_VA - PROG_BASE_LOW + GATE_SIZE);
   const gateSha = sha256(gateSlice);
   if (gateSha !== EXPECTED_GATE_SHA256) {
     throw new Error(`ABORT: In-Camera Safe-To-Flash gate @ 0x070F8000 was mutated! got=${gateSha}`);
@@ -206,9 +212,12 @@ function cmdPack(baseBin, progPath, pb3Path, osdPath, outBin, versionBcd, verifi
   }
 
   // 3. Re-encrypt modified component(s) with AES-5 and round-trip verify
-  const targets = [[3, progPlain]];
-  if (pb3Plain) targets.push([7, pb3Plain]);
-  if (osdPlain) targets.push([20, osdPlain]);
+  const targets = [];
+  const allowParts = [];
+  if (progPlain) targets.push([3, progPlain]);
+  if (pb3Plain) { targets.push([7, pb3Plain]); allowParts.push('postboot3'); }
+  if (osdPlain) { targets.push([20, osdPlain]); allowParts.push('osdover'); }
+  if (rfs1Plain) { targets.push([30, rfs1Plain]); allowParts.push('rootfs1'); }
   for (const [idx, plain] of targets) {
     const rec = parseEntry(raw, idx);
     if (plain.length !== rec.size) throw new Error(`Size mismatch for [${idx}] ${rec.name}`);
@@ -228,8 +237,10 @@ function cmdPack(baseBin, progPath, pb3Path, osdPath, outBin, versionBcd, verifi
   fs.writeFileSync(tmpOut, raw);
 
   console.log(`[GATE 4] Running mandatory lumix-s5-safe-updater --strict verifier on ${path.basename(tmpOut)}...`);
+  const verifyArgs = [verifierPath, tmpOut, '--strict'];
+  if (allowParts.length > 0) verifyArgs.push('--allow-partition', allowParts.join(','));
   try {
-    execFileSync(process.execPath, [verifierPath, tmpOut, '--strict'], { stdio: 'inherit' });
+    execFileSync(process.execPath, verifyArgs, { stdio: 'inherit' });
   } catch (err) {
     try { fs.unlinkSync(tmpOut); } catch {}
     throw new Error('Mandatory lumix-s5-safe-updater --strict safety gate FAILED! Temporary firmware deleted.');
@@ -237,7 +248,7 @@ function cmdPack(baseBin, progPath, pb3Path, osdPath, outBin, versionBcd, verifi
 
   fs.renameSync(tmpOut, outBin);
   const finalSha = sha256(raw);
-  const bodyVer = progPlain.readUInt16LE(0x063B0000 - PROG_BASE_LOW);
+  const bodyVer = progForCheck.readUInt16LE(0x063B0000 - PROG_BASE_LOW);
   const manifest = {
     base_safe_updater: path.resolve(baseBin),
     output: path.resolve(outBin),
@@ -247,10 +258,12 @@ function cmdPack(baseBin, progPath, pb3Path, osdPath, outBin, versionBcd, verifi
     outer_crc32: '0x' + crc.toString(16).padStart(8, '0'),
     sha256: finalSha,
     in_camera_safe_gate_sha256: gateSha,
-    program_sha256: sha256(progPlain),
+    program_sha256: sha256(progForCheck),
     postboot3_modified: Boolean(pb3Plain),
     osdover_modified: Boolean(osdPlain),
     osdover_sha256: osdPlain ? sha256(osdPlain) : null,
+    rootfs1_modified: Boolean(rfs1Plain),
+    rootfs1_sha256: rfs1Plain ? sha256(rfs1Plain) : null,
     verified_by_safe_updater_strict: true,
   };
   fs.writeFileSync(outBin + '.manifest.json', JSON.stringify(manifest, null, 2) + '\n');
@@ -266,9 +279,9 @@ function main() {
     cmdUnpack(get('--in'), get('--out-dir'), indices);
   } else if (args.includes('--pack')) {
     const ver = parseInt(get('--version-bcd', '0x0300'), 0);
-    cmdPack(get('--base'), get('--program'), get('--postboot3'), get('--osdover'), get('--out'), ver, get('--verifier', DEFAULT_VERIFIER));
+    cmdPack(get('--base'), get('--program'), get('--postboot3'), get('--osdover'), get('--rootfs1'), get('--out'), ver, get('--verifier', DEFAULT_VERIFIER));
   } else {
-    console.error('Usage: --unpack --in <fw.bin> --out-dir <dir> [--indices 3,7,20]  |  --pack --base <safe.bin> --program <03.bin> [--postboot3 <07.bin>] [--osdover <20.bin>] --out <out.bin>');
+    console.error('Usage: --unpack --in <fw.bin> --out-dir <dir> [--indices 3,7,20,30]  |  --pack --base <safe.bin> [--program <03.bin>] [--postboot3 <07.bin>] [--osdover <20.bin>] [--rootfs1 <30.bin>] --out <out.bin>');
     process.exit(1);
   }
 }

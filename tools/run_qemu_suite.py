@@ -10,11 +10,15 @@ Suites:
     - lut17    : tools/test_lut17_qemu.py        (13 pixel-exact 17^3/33^3 LUT + DAG + DCCIMVAC tests)
     - sfx      : tools/test_sfx_qemu.py          (6 28-slot WAV SFX + streaming tests)
     - flash    : tools/test_flash_qemu.py        (4 4-in-1 flash optimizer tests)
+    - shutoff  : tools/test_shutoff_qemu.py      (6 power-off shutter curtain close tests)
     - menubg   : tools/test_menubg_qemu.py       (5 OpenVG menu wallpaper tests)
     - wfm      : tools/test_wfm_qemu.py          (8 Hardware WFM/VSC PB1 self-heal + opacity pulse tests)
     - custom   : tools/test_custom_suite_qemu.py (6 5-plugin custom suite + CAS/cinhud/wfm tests)
     - lidareye : tools/test_lidareye_qemu.py     (5 LidarEye S5D gate bypass tests)
     - devlink  : tools/test_devlink_qemu.py      (10 USB-C PTP DevLink hot-reload & DRAM heap tests)
+    - allplg   : tools/test_all_plugins_qemu.py  (all built-in plugins co-load from one LIST.TXT)
+    - netssh   : tools/test_netssh_qemu.py       (6 s5_net/s5_bt/ZC/Wire v2.0 tests)
+    - lumixlab : tools/test_lumixlab_qemu.py     (7 LUMIX Lab Route B USB-C + Route C TLS 1.2 Wi-Fi AP tests)
   L3 Full-Chain Hardware (-M pvc03v -smp 4):
     - pvc03v   : tools/test_pvc03v_fullchain.py  (loader1->program->RTOS->960x640 GUI + DRAM/NAND audit)
     - deploy   : tools/test_deploy_e2e.py        (offline SD + live pvc03v SVC EEPROM/unlock E2E)
@@ -62,18 +66,22 @@ SUITE_META = (
     ("lut17",  "L2", "~45s", "13 pixel-exact 17^3/33^3 LUT (NV16/NV12/Mono) + DAG + EXIF + DCCIMVAC + .VLT/.CUB tests"),
     ("sfx",    "L2", " ~5s", "6 28-slot custom WAV SFX + 3.50 MiB PB3 cave + 48kHz streaming + warm-reboot tests"),
     ("flash",  "L2", " ~4s", "4 4-in-1 flash optimizer (TTL + FLASH120 + MBURST + Fn2) UI + hot-unload + warm-reboot tests"),
+    ("shutoff","L2", " ~6s", "6 Power-Off Shutter Curtain Close (Off/Once one-shot, real stock MSHUT, guards, teardown) tests"),
     ("menubg", "L2", " ~4s", "5 1.42 MiB PB3 cave zero-copy OpenVG menu wallpaper + make_bg.py + hot-unload tests"),
     ("wfm",    "L2", " ~4s", "8 Hardware Waveform & Vectorscope (wfm.s5p) PB1 self-heal, opacity pulse & HDMI rect tests"),
     ("custom", "L2", " ~6s", "6 5-plugin custom suite (lut17 + v_patch + wfm + cinhud + dualiso) tests"),
     ("lidareye","L2"," ~4s", "5 LidarEye (lidareye.s5p) 09_postboot5 S5D gate bypass + USB/PTP spoof tests"),
     ("devlink","L2", " ~4s", "10 USB-C PTP DevLink hot-reload/unload/MEM_READ/FILE_IO/DRAM heap/09_postboot5 tests"),
+    ("allplg", "L2", " ~8s", "All built-in plugins co-load from one LIST.TXT (UI page/item table capacity guard)"),
+    ("netssh", "L2", " ~5s", "6 s5_net 0-overhead + UDP/ZC + s5_bt + Wire v2.0 (get_file/send_file/8.3/reboot) tests"),
+    ("lumixlab","L2"," ~6s", "7 LUMIX Lab v3.1.0 compat (BLE GATT pairing, USB-C PTP LUT/Gallery/Style, TLS 1.2 HTTPS :443, 0B leak)"),
     ("pvc03v", "L3", "~15s", "Full loader1->program->287-task RTOS->960x640 GUI + live DRAM/NAND audit"),
     ("deploy", "L3", "~16s", "Offline SD staging/rescue/audit + live pvc03v SVC EEPROM backup & RAM unlock E2E"),
 )
 ALL_SUITES = tuple(s[0] for s in SUITE_META)
 TIER_MAP = {
     "all": ALL_SUITES,
-    "l2": ("core", "fdl_cjk", "neon", "vpatch", "lut17", "sfx", "flash", "menubg", "wfm", "custom", "lidareye", "devlink"),
+    "l2": ("core", "fdl_cjk", "neon", "vpatch", "lut17", "sfx", "flash", "shutoff", "menubg", "wfm", "custom", "lidareye", "devlink", "allplg", "netssh", "lumixlab"),
     "l3": ("pvc03v", "deploy"),
 }
 
@@ -104,6 +112,7 @@ def _save_failure_bundle(
     duration_s: float,
     stdout: str,
     stderr: str,
+    args: argparse.Namespace,
 ) -> tuple[Path, str]:
     ts = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
     bundle = base_dir / f"{ts}_{suite}"
@@ -111,12 +120,13 @@ def _save_failure_bundle(
     (bundle / "stdout.log").write_text(stdout, encoding="utf-8", errors="replace")
     (bundle / "stderr.log").write_text(stderr, encoding="utf-8", errors="replace")
 
-    manifest = DEVKIT_ROOT / "build" / "mod_manifest.json"
+    manifest = Path(args.mod_manifest)
     if manifest.is_file():
         shutil.copy2(manifest, bundle / "mod_manifest.json")
 
     shots_dir = bundle / "screenshots"
     out_dir = DEVKIT_ROOT / "out"
+    mods_dir = Path(args.mods_dir)
     if out_dir.is_dir():
         pngs = sorted(out_dir.glob("*.png"))
         if pngs:
@@ -132,15 +142,19 @@ def _save_failure_bundle(
         "repro_cmd": repro_cmd,
         "git": _git_info(),
         "artifacts_sha256": {
-            "S5___V29_DEVKIT_BASE.bin": _sha256_if_exists(out_dir / "S5___V29_DEVKIT_BASE.bin"),
-            "S5_DK.BIN": _sha256_if_exists(out_dir / "S5_DK.BIN"),
-            "lut17.s5p": _sha256_if_exists(out_dir / "mods" / "lut17.s5p"),
-            "v_patch.s5p": _sha256_if_exists(out_dir / "mods" / "v_patch.s5p"),
-            "sfx.s5p": _sha256_if_exists(out_dir / "mods" / "sfx.s5p"),
-            "wfm.s5p": _sha256_if_exists(out_dir / "mods" / "wfm.s5p"),
-            "cinhud.s5p": _sha256_if_exists(out_dir / "mods" / "cinhud.s5p"),
-            "dualiso.s5p": _sha256_if_exists(out_dir / "mods" / "dualiso.s5p"),
-            "neontst.s5p": _sha256_if_exists(out_dir / "mods" / "neontst.s5p"),
+            "S5___V29_DEVKIT_BASE.bin": _sha256_if_exists(Path(args.firmware)),
+            "S5___V29_DEVKIT_NET.bin": _sha256_if_exists(out_dir / "S5___V29_DEVKIT_NET.bin"),
+            "S5_DK.BIN": _sha256_if_exists(Path(args.mod_bin)),
+            "lut17.s5p": _sha256_if_exists(mods_dir / "lut17.s5p"),
+            "v_patch.s5p": _sha256_if_exists(mods_dir / "v_patch.s5p"),
+            "sfx.s5p": _sha256_if_exists(mods_dir / "sfx.s5p"),
+            "wfm.s5p": _sha256_if_exists(mods_dir / "wfm.s5p"),
+            "cinhud.s5p": _sha256_if_exists(mods_dir / "cinhud.s5p"),
+            "dualiso.s5p": _sha256_if_exists(mods_dir / "dualiso.s5p"),
+            "shutoff.s5p": _sha256_if_exists(mods_dir / "shutoff.s5p"),
+            "neontst.s5p": _sha256_if_exists(mods_dir / "neontst.s5p"),
+            "netssh.s5p": _sha256_if_exists(mods_dir / "netssh.s5p"),
+            "lumixlab.s5p": _sha256_if_exists(mods_dir / "lumixlab.s5p"),
         },
     }
     (bundle / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
@@ -169,6 +183,8 @@ def _build_suite_cmd(suite: str, args: argparse.Namespace, qemu_bin: Path) -> li
         return [sys.executable, str(TOOLS_DIR / "test_sfx_qemu.py"), *common]
     if suite == "flash":
         return [sys.executable, str(TOOLS_DIR / "test_flash_qemu.py"), *common]
+    if suite == "shutoff":
+        return [sys.executable, str(TOOLS_DIR / "test_shutoff_qemu.py"), *common]
     if suite == "menubg":
         return [sys.executable, str(TOOLS_DIR / "test_menubg_qemu.py"), *common]
     if suite == "wfm":
@@ -179,6 +195,12 @@ def _build_suite_cmd(suite: str, args: argparse.Namespace, qemu_bin: Path) -> li
         return [sys.executable, str(TOOLS_DIR / "test_lidareye_qemu.py"), *common]
     if suite == "devlink":
         return [sys.executable, str(TOOLS_DIR / "test_devlink_qemu.py"), *common]
+    if suite == "allplg":
+        return [sys.executable, str(TOOLS_DIR / "test_all_plugins_qemu.py"), *common]
+    if suite == "netssh":
+        return [sys.executable, str(TOOLS_DIR / "test_netssh_qemu.py"), *common]
+    if suite == "lumixlab":
+        return [sys.executable, str(TOOLS_DIR / "test_lumixlab_qemu.py"), *common]
     if suite == "pvc03v":
         cmd = [
             sys.executable, str(TOOLS_DIR / "test_pvc03v_fullchain.py"),
@@ -277,7 +299,7 @@ def main() -> int:
         if proc.returncode != 0:
             any_failed = True
             bundle, repro_cmd = _save_failure_bundle(
-                args.failure_dir, suite, cmd, proc.returncode, dt_s, proc.stdout, proc.stderr,
+                args.failure_dir, suite, cmd, proc.returncode, dt_s, proc.stdout, proc.stderr, args,
             )
             rec["failure_bundle"] = str(bundle)
             rec["repro_cmd"] = repro_cmd

@@ -114,6 +114,9 @@ def enable_all_4_modules_via_ui(g: vq.GDB, h: dict) -> None:
         _, rv = vq.run_thumb(g, 0x06642F5C, 0x0A002FF0, {0x06642F60}, h)
         assert rv == 1
 
+    # Simulate external flash mounted & ON (ui_cmd=0x0106) so FLASH120 commits EVF120 tables immediately
+    g.wmem(0x08CC1824, struct.pack("<H", 0x0106))
+
     # Open Luminol ("闪光灯优化" -> "功能开关", List Row 0 = TTL延迟优化)
     vq.run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
     key(0)
@@ -167,6 +170,12 @@ def assert_all_active(g: vq.GDB, prog_bytes: bytes) -> None:
         )
     assert g.rmem(0x06805A5E, 4) != stock_slice(prog_bytes, 0x06805A5E, 4), (
         "FLASH120 hook @ 0x06805A5E did not activate!"
+    )
+    tbl0 = struct.unpack("<5I", g.rmem(0x06FAF7F8, 20))
+    tbl18 = struct.unpack("<5I", g.rmem(0x06FAF8E8, 20))
+    assert tbl0 == (0, 0, 2, 120, 0x08AAC04C), f"TBL0 EVF120 mismatch: {tbl0}"
+    assert tbl18 == (18, 0, 2, 120, 0x08AAC1D8), (
+        f"TBL18 EVF120 must preserve stock slot-18 cfg 0x08AAC1D8 (got {tbl18})"
     )
     for va, length, name in MBURST_SITES:
         assert g.rmem(va, length) != stock_slice(prog_bytes, va, length), (

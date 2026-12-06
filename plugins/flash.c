@@ -766,7 +766,11 @@ static void sensor_tables_write_60(void) {
 }
 
 static void sensor_tables_write_120(void) {
-    /* EVF120 only (DFD120 removed due to real-hardware instability): f1=0, sidx=2, fps=120, cfg=0x08AAC04C */
+    /* EVF120 only (DFD120 removed due to real-hardware instability):
+     *   TBL0  (slot 0x00, LCD LiveView):   f1=0, sidx=2, fps=120, cfg=0x08AAC04C
+     *   TBL18 (slot 0x12, AF/pre-shutter): f1=0, sidx=2, fps=120, cfg=0x08AAC1D8 (MUST keep stock slot-18 cfg!)
+     * Overwriting TBL18.cfg with 0x08AAC04C prevents DFD 240fps (slot 6) release during AF-C shutter
+     * preemption, wedging AE (+0xb7c != 1) into a 20-frame timeout (~200ms lag) + ae_err=0x18 full-power blowout. */
     mem_write_u32_dual(VA_TBL0  + 0x04u, 0u);
     mem_write_u32_dual(VA_TBL0  + 0x08u, 2u);
     mem_write_u32_dual(VA_TBL0  + 0x0Cu, 120u);
@@ -774,7 +778,7 @@ static void sensor_tables_write_120(void) {
     mem_write_u32_dual(VA_TBL18 + 0x04u, 0u);
     mem_write_u32_dual(VA_TBL18 + 0x08u, 2u);
     mem_write_u32_dual(VA_TBL18 + 0x0Cu, 120u);
-    mem_write_u32_dual(VA_TBL18 + 0x10u, 0x08AAC04Cu);
+    mem_write_u32_dual(VA_TBL18 + 0x10u, 0x08AAC1D8u);
 }
 
 static void sensor_try_nudge_req0(uint32_t target_fps) {
@@ -1930,7 +1934,7 @@ static void fl_fmt_guards(void *ctx, char *buf, uint32_t cap) {
 
 static void fl_fmt_version(void *ctx, char *buf, uint32_t cap) {
     (void)ctx;
-    str_copy(buf, "V0.9.6", cap);
+    str_copy(buf, "V0.9.7", cap);
 }
 
 /* ============================================================================

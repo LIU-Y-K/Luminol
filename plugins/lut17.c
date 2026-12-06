@@ -58,9 +58,48 @@ typedef struct {
     uint8_t drv;                    /* 0='A', 1='B' */
     uint8_t grid;                   /* Target Direct-YCbCr grid: 17 or 33 */
     uint8_t fmt;                    /* LUT_FMT_* */
-    uint8_t pad;
+    uint8_t style;                  /* LUT_STYLE_*: target camera Photo Style (picker filter) */
     char    title[24];              /* Display title from S5L1 header or TITLE "..." */
 } S5LutEntry;
+
+/* Target Photo Style a LUT was graded for. Stored in S5LHeader.reserved[S5L_HDR_STYLE_IDX]
+ * (0 in every pre-existing .S5L = unknown), read from "#LUMIXPHOTOSTYLE <TAG>" in .CUBE
+ * headers, or taken from a "(TAG)" title suffix as a fallback. Codes are an on-disk format:
+ * append only, never renumber. Tags follow Panasonic's LUMIX Real Time LUT convention. */
+enum {
+    LUT_STYLE_NONE      = 0u,
+    LUT_STYLE_VLOG      = 1u,   /* VLOG      V-Log */
+    LUT_STYLE_STD       = 2u,   /* STD       Standard */
+    LUT_STYLE_NAT       = 3u,   /* NAT       Natural */
+    LUT_STYLE_VIVD      = 4u,   /* VIVD      Vivid */
+    LUT_STYLE_LCLASN    = 5u,   /* LCLASN    L.ClassicNeo */
+    LUT_STYLE_FLAT      = 6u,   /* FLAT      Flat */
+    LUT_STYLE_LAND      = 7u,   /* LAND      Scenery / Landscape */
+    LUT_STYLE_PORT      = 8u,   /* PORT      Portrait */
+    LUT_STYLE_MONO      = 9u,   /* MONO      Monochrome */
+    LUT_STYLE_LMONO     = 10u,  /* LMONO     L.Monochrome */
+    LUT_STYLE_LMONOD    = 11u,  /* LMONOD    L.Monochrome D */
+    LUT_STYLE_LMONOS    = 12u,  /* LMONOS    L.Monochrome S */
+    LUT_STYLE_CNED2     = 13u,  /* CNED2     Cinelike D2 */
+    LUT_STYLE_CNEV2     = 14u,  /* CNEV2     Cinelike V2 */
+    LUT_STYLE_709L      = 15u,  /* 709L      Like709 */
+    LUT_STYLE_HLG       = 16u,  /* 2100HLG   Like2100 (HLG) */
+    LUT_STYLE_MAX       = 16u,
+};
+
+/* Canonical tag per LUT_STYLE_* (picker header, "(TAG)" suffix, bake_s5l.py --style) */
+static const char LUT_STYLE_TAGS[LUT_STYLE_MAX + 1u][8] = {
+    "", "VLOG", "STD", "NAT", "VIVD", "LCLASN", "FLAT", "LAND", "PORT",
+    "MONO", "LMONO", "LMONOD", "LMONOS", "CNED2", "CNEV2", "709L", "2100HLG",
+};
+
+/* 生效格调 (s_all_styles) */
+enum {
+    LUT_APPLY_VLOG_CUSTOM = 0,  /* V-Log & Custom 1..10 only */
+    LUT_APPLY_ALL         = 1,  /* every Photo Style */
+    LUT_APPLY_MATCH       = 2,  /* only the style the LUT is tagged for; picker lists matching LUTs */
+};
+#define S5L_HDR_STYLE_IDX 23u /* header +0x3F; reserved[0..19] carry CACHE meta in LUT/CACHE files */
 
 typedef struct {
     uint32_t magic;
@@ -158,9 +197,11 @@ static S5PhotoHandle    s_photo_h       = S5_PHOTO_INVALID_HANDLE;
 static s5_lv_style_fn   s_next_hlg      = 0;
 static s5_lv_style_fn   s_next_style    = 0;
 static s5_lv_apply_fn   s_next_lv_apply = 0;
+static void           (*s_next_hb)(void) = 0;
 static S5HookId         s_id_hlg        = S5_HOOK_INVALID_ID;
 static S5HookId         s_id_style      = S5_HOOK_INVALID_ID;
 static S5HookId         s_id_lv_apply   = S5_HOOK_INVALID_ID;
+static S5HookId         s_id_hb         = S5_HOOK_INVALID_ID;
 
 /* Managed DRAM heap buffers (allocated lazily via api->heap_alloc so lut17.s5p stays ~73 KiB
  * in RWX Arena 2 and consumes 0 B heap when no LUTs exist on SD!) */
@@ -170,6 +211,7 @@ static S5LHeader        s_scan_hdr    __attribute__((aligned(64)));
 static uint8_t          s_io_buf[IO_CHUNK_SIZE]       __attribute__((aligned(64)));
 static uint16_t         s_beef_act[S5L_BEEF9_WORDS]   __attribute__((aligned(64)));
 static uint32_t         s_w_stk[2][1024]              __attribute__((aligned(64)));
+static uint8_t          s_labidx_mask[(MAX_SD_LUTS + 7u) / 8u];
 static uint32_t         s_catalog_cnt = 0u;
 
 enum {
@@ -185,7 +227,7 @@ static int32_t          s_enabled     = 1;
 static int32_t          s_mode        = 1;   /* 0=OFF, 1..s_catalog_cnt = active SD LUT */
 static int32_t          s_strength    = 100; /* 0..100% */
 static int32_t          s_dither      = 1;   /* 2x2 Bayer ordered dithering */
-static int32_t          s_all_styles  = 1;   /* 1=all photo styles, 0=V-Log & Custom 1..10 only */
+static int32_t          s_all_styles  = LUT_APPLY_ALL; /* 生效格调: LUT_APPLY_* */
 static int32_t          s_lv_sync     = 0;   /* Optional Live View ISP 0xBEEF sync (default OFF) */
 static int32_t          s_stamp_fmt   = 0;   /* 0=OFF, 1..6 = Retro Quartz Red Date Stamp format */
 static int32_t          s_stamp_size  = 1;   /* 0=Small, 1=Medium(default), 2=Large */
@@ -213,6 +255,13 @@ static uint32_t         s_last_skip    = 0u; /* 0=none/ok, 1=off, 2=style, 7=est
 static uint32_t         s_last_w       = 0u;
 static uint32_t         s_last_h       = 0u;
 static char             s_active_title[24];
+static uint32_t         s_last_tab_ms    = 0u;
+static uint32_t         s_last_rescan_ms = 0u;
+static uint32_t         s_last_watch_ms  = 0u;
+static uint32_t         s_labidx_len     = 0u;
+static uint32_t         s_labidx_crc     = 0u;
+static uint8_t          s_tab_seen       = 0u;
+static volatile uint8_t s_rescan_due     = 0u;
 
 static S5ProfSession    s_cur_prof;
 static S5LvLutState     s_lv;
@@ -220,10 +269,14 @@ static S5SmpPool        s_smp         __attribute__((aligned(64)));
 static volatile uint32_t s_unloading       = 0u;
 static volatile uint32_t s_reconfig_active = 0u;
 
-static inline int lut17_reconfig_enter(void) {
+static inline int lut17_reconfig_try_enter(void) {
     if (s_unloading)
         return 0;
-    s5_atomic_fetch_add_u32(&s_reconfig_active, 1u);
+    if (s5_atomic_fetch_add_u32(&s_reconfig_active, 1u) != 0u) {
+        s5_atomic_fetch_add_u32(&s_reconfig_active, 0xFFFFFFFFu);
+        s5_dsb_sy();
+        return 0;
+    }
     s5_dmb_sy();
     if (s_unloading) {
         s5_atomic_fetch_add_u32(&s_reconfig_active, 0xFFFFFFFFu);
@@ -231,6 +284,20 @@ static inline int lut17_reconfig_enter(void) {
         return 0;
     }
     return 1;
+}
+
+static inline int lut17_reconfig_enter(void) {
+    for (uint32_t waited = 0u; waited < 2000u; waited += 2u) {
+        if (lut17_reconfig_try_enter())
+            return 1;
+        if (s_unloading)
+            return 0;
+        if (s_api && s_api->yield_ms)
+            s_api->yield_ms(2u);
+        else
+            s5_cpu_yield();
+    }
+    return 0;
 }
 
 static inline void lut17_reconfig_leave(void) {
@@ -588,11 +655,43 @@ static void rebuild_active_lut(void) {
  * Optional Live View ISP 3D-LUT Hardware Sync (via common/s5_lv_lut.h)
  * ============================================================================ */
 
+/* ----------------------------------------------------------------------------
+ * Camera Photo Style byte (0x08CC1864) -> LUT_STYLE_*  &  生效格调 apply gate
+ * ---------------------------------------------------------------------------- */
+
+static uint8_t lut17_style_of_ps(uint8_t ps) {
+    if (s5_photo_style_is_vlog(ps))
+        return LUT_STYLE_VLOG;            /* 0x0A / 0x0B (is_vlog_style 0x066A07F4) */
+    switch (ps) {
+    case 0x00u: return LUT_STYLE_STD;     /* retail DC-S5 V2.90 */
+    case 0x02u: return LUT_STYLE_NAT;     /* retail DC-S5 V2.90 */
+    case 0x0Cu: return LUT_STYLE_HLG;     /* Like2100(HLG) (is_hlg_style 0x066A2034) */
+    /* Vivid, L.ClassicNeo, Flat, Scenery, Portrait, Monochrome family, Cinelike D2/V2 and Like709:
+     * IDs still to be verified on hardware. Until listed here those styles show untagged LUTs only. */
+    default:    return LUT_STYLE_NONE;
+    }
+}
+
+/* Tag of the selected LUT (LUT_STYLE_NONE when off / untagged) */
+static uint8_t lut17_active_lut_style(void) {
+    if (!s_catalog || s_mode <= 0 || (uint32_t)s_mode > s_catalog_cnt)
+        return LUT_STYLE_NONE;
+    return s_catalog[s_mode - 1].style;
+}
+
+/* 生效格调 gate: should the active LUT be applied while the camera is in Photo Style ps? */
+static int lut17_style_allows(uint8_t ps) {
+    if (s_all_styles != LUT_APPLY_MATCH)
+        return s5_photo_style_matches_lut(ps, s_all_styles);
+    uint8_t want = lut17_active_lut_style();
+    return (want == LUT_STYLE_NONE || lut17_style_of_ps(ps) == want) ? 1 : 0;
+}
+
 static int lv_lut_should_enable(uint32_t style) {
     return s_lv_sync && s_enabled && s_mode != MODE_OFF &&
            s_strength > 0 && s_beef_ready &&
            s5_lv_lut_beef_valid(&s_lv) &&
-           s5_photo_style_matches_lut((uint8_t)style, s_all_styles);
+           lut17_style_allows((uint8_t)style);
 }
 
 static void sync_liveview_isp(void) {
@@ -765,6 +864,49 @@ static int ascii_ci_starts(const char *s, const char *pfx) {
     return 1;
 }
 
+/* Bounded case-insensitive token match: s[0..len) must equal upper-case tok exactly */
+static int ascii_ci_token_eq(const char *s, uint32_t len, const char *tok) {
+    uint32_t i = 0u;
+    while (i < len && tok[i] != '\0') {
+        if (ascii_upper(s[i]) != tok[i])
+            return 0;
+        i++;
+    }
+    return (i == len && tok[i] == '\0') ? 1 : 0;
+}
+
+/* Map a LUMIX Photo Style token ("STD", "VIVD", "CNED2", "VLOG", ...) to LUT_STYLE_* */
+static uint8_t lut_style_from_token(const char *s, uint32_t len) {
+    for (uint32_t i = 1u; i <= LUT_STYLE_MAX; ++i) {
+        if (ascii_ci_token_eq(s, len, LUT_STYLE_TAGS[i]))
+            return (uint8_t)i;
+    }
+    /* Same-style spellings used by other LUMIX models (GH7: "HLG"; S1II: "2100HLGF") */
+    if (ascii_ci_token_eq(s, len, "HLG") || ascii_ci_token_eq(s, len, "2100HLGF"))
+        return LUT_STYLE_HLG;
+    return LUT_STYLE_NONE;
+}
+
+/* Fallback: last "(TAG)" / "(TAG?)" group in a display title, e.g. "Warm Skin (STD)" */
+static uint8_t lut_style_from_title(const char *t) {
+    uint32_t open = 0xFFFFFFFFu;
+    uint32_t close = 0xFFFFFFFFu;
+    for (uint32_t i = 0u; t[i] != '\0' && i < 24u; ++i) {
+        if (t[i] == '(') { open = i; close = 0xFFFFFFFFu; }
+        else if (t[i] == ')' && open != 0xFFFFFFFFu) close = i;
+    }
+    if (open == 0xFFFFFFFFu || close == 0xFFFFFFFFu || close <= open + 1u)
+        return LUT_STYLE_NONE;
+    uint32_t len = close - open - 1u;
+    if (t[close - 1u] == '?' && len > 1u)
+        len--; /* "(VLOG?)" = tagged but unsure: still filed under V-Log */
+    return lut_style_from_token(t + open + 1u, len);
+}
+
+static uint8_t lut_style_sanitize(uint8_t s) {
+    return (s <= LUT_STYLE_MAX) ? s : LUT_STYLE_NONE;
+}
+
 static uint32_t parse_u32_tok(const char *s) {
     uint32_t v = 0u;
     while (*s == ' ' || *s == '\t') s++;
@@ -783,6 +925,7 @@ static int __attribute__((noinline)) probe_vlt_cube_header(const char *buf, uint
         return 0;
 
     uint8_t src_grid = 17u;
+    uint8_t style = LUT_STYLE_NONE;
     int saw_valid = 0;
     int has_explicit_size = 0;
     char title[24];
@@ -807,6 +950,14 @@ static int __attribute__((noinline)) probe_vlt_cube_header(const char *buf, uint
         uint32_t line_end = pos;
         if (buf[line_start] == '#') {
             saw_valid = 1;
+            /* LUMIX Lab / Real Time LUT convention: "#LUMIXPHOTOSTYLE STD" */
+            if (line_end > line_start + 16u && ascii_ci_starts(buf + line_start, "#LUMIXPHOTOSTYLE")) {
+                uint32_t t0 = line_start + 16u;
+                while (t0 < line_end && (buf[t0] == ' ' || buf[t0] == '\t')) t0++;
+                uint32_t t1 = t0;
+                while (t1 < line_end && buf[t1] != ' ' && buf[t1] != '\t') t1++;
+                style = lut_style_from_token(buf + t0, t1 - t0);
+            }
             continue;
         }
         if (ascii_ci_starts(buf + line_start, "TITLE")) {
@@ -864,8 +1015,8 @@ static int __attribute__((noinline)) probe_vlt_cube_header(const char *buf, uint
     out_e->drv  = drv;
     out_e->grid = (src_grid >= 33u) ? 33u : 17u;
     out_e->fmt  = fmt;
-    out_e->pad  = 0u;
     str_copy(out_e->title, title[0] ? title : fname, sizeof(out_e->title));
+    out_e->style = (style != LUT_STYLE_NONE) ? style : lut_style_from_title(out_e->title);
     return 1;
 }
 
@@ -923,9 +1074,11 @@ static int __attribute__((noinline)) try_add_catalog_entry_ex(const char *raw_na
                 e->drv  = drv;
                 e->grid = (s_scan_hdr.flags & S5L_FLAG_YCBCR33) ? 33u : 17u;
                 e->fmt  = LUT_FMT_S5L;
-                e->pad  = 0u;
                 s_scan_hdr.title[23] = '\0';
                 str_copy(e->title, s_scan_hdr.title[0] ? s_scan_hdr.title : norm, sizeof(e->title));
+                e->style = lut_style_sanitize(s_scan_hdr.reserved[S5L_HDR_STYLE_IDX]);
+                if (e->style == LUT_STYLE_NONE)
+                    e->style = lut_style_from_title(e->title);
                 return 1;
             }
         } else {
@@ -943,7 +1096,9 @@ static int __attribute__((noinline)) try_add_catalog_entry_ex(const char *raw_na
                 if (probe_vlt_cube_header((const char *)s_io_buf, got, norm, fmt, drv, &tmp)) {
                     if (!lut_ensure_catalog())
                         return 0;
-                    mem_copy_u8(&s_catalog[s_catalog_cnt++], &tmp, (uint32_t)sizeof(tmp));
+                    mem_copy_u8(&s_catalog[s_catalog_cnt], &tmp, (uint32_t)sizeof(tmp));
+                    s5_dmb_sy();
+                    s_catalog_cnt++;
                     return 1;
                 }
             }
@@ -1086,8 +1241,44 @@ static int __attribute__((noinline)) scan_dir_luts(void) {
     return 1;
 }
 
+/* Overlay LUMIX Lab friendly LUT names from A:\LUT\LABIDX.BIN ("LLIX") onto LLxx.CUB/VLT entries */
+static void __attribute__((noinline)) apply_labidx_titles(void) {
+    s_labidx_len = 0u;
+    s_labidx_crc = 0u;
+    if (!s_api || !s_api->file_read_all) return;
+    uint32_t got = 0u;
+    if (s_api->file_read_all("A:\\LUT\\LABIDX.BIN", s_io_buf, IO_CHUNK_SIZE, &got) != 0 || got < 12u)
+        return;
+    s_labidx_len = got;
+    s_labidx_crc = calc_crc32(s_io_buf, got);
+    if (!s_catalog || s_catalog_cnt == 0u) return;
+    if (get32_le(s_io_buf) != 0x58494C4Cu || get32_le(s_io_buf + 4u) != 1u) /* "LLIX" v1 */
+        return;
+    uint32_t cnt = get32_le(s_io_buf + 8u);
+    if (cnt > 39u) cnt = 39u;
+    for (uint32_t s = 0u; s < cnt; ++s) {
+        uint32_t off = 12u + s * 92u;
+        if (off + 92u > got) break;
+        if (s_io_buf[off] == 0u) continue; /* unused slot */
+        s_io_buf[off + 27u] = 0u; /* force NUL-termination for fname83[16] */
+        s_io_buf[off + 91u] = 0u; /* force NUL-termination for name[64] */
+        const char *fn = (const char *)(s_io_buf + off + 12u);
+        const char *nm = (const char *)(s_io_buf + off + 28u);
+        if (fn[0] == '\0' || nm[0] == '\0') continue;
+        for (uint32_t k = 0u; k < s_catalog_cnt; ++k) {
+            if (s_catalog[k].drv == 0u && str_eq_ci(s_catalog[k].fname, fn)) {
+                str_copy(s_catalog[k].title, nm, sizeof(s_catalog[k].title));
+                s_labidx_mask[k >> 3] |= (uint8_t)(1u << (k & 7u));
+                break;
+            }
+        }
+    }
+}
+
 static void scan_sd_luts(void) {
     s_catalog_cnt = 0u;
+    for (uint32_t i = 0u; i < (uint32_t)sizeof(s_labidx_mask); ++i)
+        s_labidx_mask[i] = 0u;
     if (!s_api) return;
 
     /* 1. Manifest files (explicit user priority ordering across A:/B:) */
@@ -1097,8 +1288,10 @@ static void scan_sd_luts(void) {
     scan_manifest_file("B:\\LUT\\LIST.TXT", 1);
 
     /* 2. Native directory enumeration via Core api->dir_list (discovers arbitrary *.S5L / *.VLT / *.CUB / *.CUBE) */
-    if (scan_dir_luts())
+    if (scan_dir_luts()) {
+        apply_labidx_titles();
         return;
+    }
 
     /* 3. Legacy fallback ONLY when Core lacks api->dir_list: numbered 001..100 auto-scan */
     static const char *const EXTS[4] = { ".S5L", ".VLT", ".CUB", ".CUBE" };
@@ -1126,6 +1319,7 @@ static void scan_sd_luts(void) {
                 break;
         }
     }
+    apply_labidx_titles();
 }
 
 static int lut_ensure_buf(void) {
@@ -1791,7 +1985,13 @@ static int __attribute__((noinline)) load_catalog_s5l(uint32_t idx_0based) {
     /* NOTE: s_lut_ready is published AFTER rebuild_active_lut() populates ycbcr/s_lut17_y/s_lut_is_mono,
      * and s_beef_ready is published ONLY by rebuild_beef9_active() AFTER D-Cache clean! */
     s_lut_buf->hdr.title[23] = '\0';
-    str_copy(s_active_title, s_lut_buf->hdr.title[0] ? s_lut_buf->hdr.title : e->title, sizeof(s_active_title));
+    if ((s_labidx_mask[idx_0based >> 3] & (uint8_t)(1u << (idx_0based & 7u))) != 0u && e->title[0]) {
+        str_copy(s_active_title, e->title, sizeof(s_active_title));
+    } else {
+        str_copy(s_active_title, s_lut_buf->hdr.title[0] ? s_lut_buf->hdr.title : e->title, sizeof(s_active_title));
+        if (s_lut_buf->hdr.title[0])
+            str_copy(s_catalog[idx_0based].title, s_lut_buf->hdr.title, sizeof(s_catalog[idx_0based].title));
+    }
     return 1;
 }
 
@@ -1852,7 +2052,7 @@ static __attribute__((noinline)) void lut17_format_exif_note(int do_lut, int do_
 static void lut17_on_exif(void *ctx, char *out_note, uint32_t cap) {
     (void)ctx;
     int do_lut = (s_enabled && s_lut_ready && s_lut_buf != 0 && s_strength > 0 &&
-                  s5_photo_style_matches_lut(s5_photo_style_read(), s_all_styles)) ? 1 : 0;
+                  lut17_style_allows(s5_photo_style_read())) ? 1 : 0;
     int do_stamp = (s_stamp_fmt > 0) ? 1 : 0;
     lut17_format_exif_note(do_lut, do_stamp, out_note, cap);
 }
@@ -1876,7 +2076,7 @@ static void lut17_sync_photo_state(void) {
     s_api->photo_notify_cfg_changed(s_photo_h);
     if (s_api->struct_size >= (uint32_t)(offsetof(S5CoreApi, photo_set_exif) + sizeof(s_api->photo_set_exif)) &&
         s_api->photo_set_exif) {
-        int style_lut = (do_lut && s5_photo_style_matches_lut(s5_photo_style_read(), s_all_styles)) ? 1 : 0;
+        int style_lut = (do_lut && lut17_style_allows(s5_photo_style_read())) ? 1 : 0;
         if (style_lut || do_stamp) {
             char note[S5_PHOTO_EXIF_NOTE_MAX];
             lut17_format_exif_note(style_lut, do_stamp, note, sizeof(note));
@@ -3810,7 +4010,7 @@ static void lut17_on_photo_pass(void *ctx, S5PhotoPass *pass) {
 
     int do_stamp = (s_stamp_fmt > 0);
     int do_lut   = (s_enabled && s_lut_ready && s_lut_buf != 0 && s_strength > 0);
-    if (!s5_photo_style_matches_lut(pass->photo_style, s_all_styles))
+    if (!lut17_style_allows(pass->photo_style))
         do_lut = 0;
 
     if (pass->decimated && !do_lut) {
@@ -3894,6 +4094,7 @@ static void lut17_on_photo_pass(void *ctx, S5PhotoPass *pass) {
  * drain any active UI reconfig/rebake -> shutdown SMP workers -> restore LV Slot 1 -> free heap if quiescent */
 static void lut17_on_deinit(void) {
     s_unloading         = 1u;
+    s_rescan_due        = 0u;
     s_enabled           = 0;
     s_lv_sync           = 0;
     s_picker_open       = 0u;
@@ -3901,6 +4102,12 @@ static void lut17_on_deinit(void) {
     s_smp.shutting_down = 1u;
     s_smp.running       = 0u;
     s5_dsb_sy();
+
+    if (s_id_hb != S5_HOOK_INVALID_ID && s_api && s_api->hook_remove) {
+        (void)s_api->hook_remove(s_id_hb);
+        s_id_hb   = S5_HOOK_INVALID_ID;
+        s_next_hb = 0;
+    }
 
     if (s_act_h != S5_KEY_INVALID_HANDLE && s_api &&
         s_api->struct_size >= (uint32_t)(offsetof(S5CoreApi, key_unregister_action) + sizeof(s_api->key_unregister_action)) &&
@@ -4108,9 +4315,10 @@ static int flush_diag_log(void) {
  * Declarative DevKit UI Callbacks (Pure-Black Left Rail Control Panel)
  * ============================================================================ */
 
-static const char *const STYLE_LABELS[2] = {
+static const char *const STYLE_LABELS[3] = {
     "仅V-Log/自定",
     "全部照片格调",
+    "匹配当前格调",
 };
 
 static const char *const STAMP_SIZE_LABELS[3] = {
@@ -4142,6 +4350,114 @@ static void set_enabled(void *ctx, int32_t v) {
     lut17_invalidate_hud();
 }
 
+static uint32_t lut17_active_picker_row(void);
+static void     lut17_sync_picker_scroll(uint32_t active_row);
+
+static void lut17_schedule_rescan_on_open(void) {
+    uint32_t hw = *(const volatile uint32_t *)(uintptr_t)0x08AB6394u;
+    if (hw == 0u || s_last_rescan_ms == 0u || (hw - s_last_rescan_ms) > 1000u)
+        s_rescan_due = 1u;
+}
+
+static void rescan_sd_luts_live_locked(int show_toast, int force_reload) {
+    uint32_t now_ms = *(const volatile uint32_t *)(uintptr_t)0x08AB6394u;
+    s_last_rescan_ms = now_ms;
+    s_last_watch_ms  = now_ms;
+    char prev_fn[S5_DIR_NAME_MAX];
+    char prev_title[sizeof(s_active_title)];
+    prev_fn[0] = '\0';
+    str_copy(prev_title, s_active_title, sizeof(prev_title));
+    uint8_t prev_drv = 0u;
+    int prev_mode = s_mode;
+    if (prev_mode > 0 && s_catalog && (uint32_t)prev_mode <= s_catalog_cnt) {
+        str_copy(prev_fn, s_catalog[prev_mode - 1].fname, sizeof(prev_fn));
+        prev_drv = s_catalog[prev_mode - 1].drv;
+    }
+
+    scan_sd_luts();
+
+    int new_mode = prev_mode;
+    int title_changed = 0;
+    if (prev_fn[0] != '\0' && s_catalog) {
+        new_mode = 0;
+        for (uint32_t i = 0u; i < s_catalog_cnt; ++i) {
+            if (s_catalog[i].drv == prev_drv && str_eq_ci(s_catalog[i].fname, prev_fn)) {
+                new_mode = (int)(i + 1u);
+                if (!str_eq_ci(prev_title, s_catalog[i].title))
+                    title_changed = 1;
+                str_copy(s_active_title, s_catalog[i].title, sizeof(s_active_title));
+                break;
+            }
+        }
+    } else if (new_mode > (int)s_catalog_cnt) {
+        new_mode = (int)s_catalog_cnt;
+    }
+
+    if (new_mode != s_mode || title_changed || ((show_toast || force_reload) && new_mode > 0)) {
+        s_mode = new_mode;
+        apply_current_mode();
+    }
+    if (!s_unloading) {
+        if (s_picker_open)
+            lut17_sync_picker_scroll(lut17_active_picker_row());
+        if (s_api && s_api->ui_invalidate)
+            s_api->ui_invalidate();
+        if (s_picker_open && s_api && s_api->fw_commit_ui)
+            s_api->fw_commit_ui();
+        if (show_toast && s_api && s_api->ui_toast)
+            s_api->ui_toast((s_catalog_cnt > 0u) ? "已刷新LUT列表" : "A:\\LUT 无可用LUT", 1400u);
+    }
+}
+
+static void rescan_sd_luts_live(int show_toast, int force_reload) {
+    if (!lut17_reconfig_enter())
+        return;
+    rescan_sd_luts_live_locked(show_toast, force_reload);
+    lut17_reconfig_leave();
+}
+
+/* Lightweight change probe while the Quick LUT Picker is open (~3.6 KB LABIDX.BIN CRC32;
+ * avoids clearing s_catalog_cnt or redrawing OSD unless LUMIX Lab actually mutated a slot). */
+static int lut17_labidx_changed_locked(void) {
+    if (!s_api || !s_api->file_read_all)
+        return 0;
+    uint32_t got = 0u;
+    uint32_t crc = 0u;
+    if (s_api->file_read_all("A:\\LUT\\LABIDX.BIN", s_io_buf, IO_CHUNK_SIZE, &got) == 0 && got >= 12u) {
+        crc = calc_crc32(s_io_buf, got);
+    } else {
+        got = 0u;
+    }
+    return (got != s_labidx_len || crc != s_labidx_crc) ? 1 : 0;
+}
+
+/* Safe uiTSK heartbeat hook: executes deferred SD LUT rescan outside OSD render priority */
+static void lut17_hook_heartbeat(void) {
+    if (s_rescan_due && !s_unloading) {
+        if (lut17_reconfig_try_enter()) {
+            s_rescan_due = 0u;
+            rescan_sd_luts_live_locked(0, 0);
+            lut17_reconfig_leave();
+        }
+    } else if (s_picker_open && !s_unloading) {
+        uint32_t hw = *(const volatile uint32_t *)(uintptr_t)0x08AB6394u;
+        if (hw != 0u && (hw - s_last_watch_ms) >= 800u) {
+            if (lut17_reconfig_try_enter()) {
+                s_last_watch_ms = hw;
+                if (lut17_labidx_changed_locked())
+                    rescan_sd_luts_live_locked(0, 1);
+                lut17_reconfig_leave();
+            }
+        }
+    }
+    if (s_next_hb) s_next_hb();
+}
+
+static void on_rescan_luts(void *ctx) {
+    (void)ctx;
+    rescan_sd_luts_live(1, 1);
+}
+
 static void set_mode(void *ctx, int32_t v) {
     (void)ctx;
     if (!lut17_reconfig_enter())
@@ -4152,6 +4468,10 @@ static void set_mode(void *ctx, int32_t v) {
         v = 0;
     } else if (v > (int32_t)s_catalog_cnt) {
         v = (int32_t)s_catalog_cnt;
+    }
+    if (v == s_mode && (v == 0 || (s_lut_ready && s_sd_err == 0u))) {
+        lut17_reconfig_leave();
+        return;
     }
     s_mode = v;
     s_prof.dim_w = 0u; /* refresh profiler snapshot cleanly when switching 17^3 <-> 33^3 */
@@ -4171,6 +4491,18 @@ static void set_mode(void *ctx, int32_t v) {
 
 static void format_mode(void *ctx, char *buf, uint32_t max_len) {
     (void)ctx;
+    /* Trigger a single deferred uiTSK SD rescan on tab re-entry (>1.5s gap);
+     * NEVER perform blocking SD I/O inside high-priority OSD render or continuously poll. */
+    if (s_api && !s_unloading && (!s_api->ui_is_open || s_api->ui_is_open())) {
+        uint32_t hw = *(const volatile uint32_t *)(uintptr_t)0x08AB6394u;
+        if (hw != 0u) {
+            if (!s_tab_seen || (hw - s_last_tab_ms) > 1500u) {
+                s_tab_seen = 1u;
+                s_rescan_due = 1u;
+            }
+            s_last_tab_ms = hw;
+        }
+    }
     uint32_t pos = 0u;
     if (s_catalog_cnt == 0u) {
         str_copy(buf, "无可用LUT", max_len);
@@ -4226,9 +4558,11 @@ static void set_dither(void *ctx, int32_t v) {
 
 static void set_all_styles(void *ctx, int32_t v) {
     (void)ctx;
-    s_all_styles = v ? 1 : 0;
+    s_all_styles = (v < LUT_APPLY_VLOG_CUSTOM || v > LUT_APPLY_MATCH) ? LUT_APPLY_ALL : v;
+    s_picker_scroll = 0u;
     lut17_sync_photo_state();
     sync_liveview_isp();
+    lut17_invalidate_hud();
 }
 
 static void set_lv_sync(void *ctx, int32_t v) {
@@ -4354,8 +4688,82 @@ static uint32_t lut17_active_picker_row(void) {
     return (uint32_t)s_mode;
 }
 
-static void lut17_sync_picker_scroll(uint32_t sel) {
-    uint32_t total = 1u + s_catalog_cnt;
+/* ----------------------------------------------------------------------------
+ * Photo-Style-Aware Picker Filter
+ *
+ * With 生效格调 = 匹配当前格调, a LUT tagged for a Photo Style (S5L header byte,
+ * .CUBE "#LUMIXPHOTOSTYLE <TAG>", or "(TAG)" title suffix) is only listed - and only
+ * applied (lut17_style_allows) - while the camera is in that style; untagged LUTs are
+ * always listed and applied. In a style with no tagged LUTs (or one lut17_style_of_ps
+ * does not classify, e.g. Custom 1..4) only untagged LUTs are listed, matching what
+ * would actually be applied. Other 生效格调 values list the whole catalog as before.
+ * Row indices are catalog rows (0 = off, n = s_catalog[n-1]);
+ * s_picker_scroll is kept in visible-row space.
+ * ---------------------------------------------------------------------------- */
+
+static uint8_t lut17_style_now(void) {
+    return lut17_style_of_ps(s5_photo_style_read());
+}
+
+#define LUT17_FILTER_UNTAGGED 0xFFu /* unclassified style: list untagged LUTs only */
+
+/* Active filter: LUT_STYLE_* to list that style (+ untagged), LUT17_FILTER_UNTAGGED,
+ * or LUT_STYLE_NONE to list the whole catalog (生效格调 != 匹配当前格调) */
+static uint8_t lut17_picker_filter(void) {
+    if (s_all_styles != LUT_APPLY_MATCH || !s_catalog)
+        return LUT_STYLE_NONE;
+    uint8_t want = lut17_style_now();
+    return (want == LUT_STYLE_NONE) ? LUT17_FILTER_UNTAGGED : want;
+}
+
+static int lut17_row_visible(uint32_t row, uint8_t ft) {
+    if (row == 0u || ft == LUT_STYLE_NONE || !s_catalog)
+        return 1;
+    uint8_t st = s_catalog[row - 1u].style;
+    return (st == ft || st == LUT_STYLE_NONE) ? 1 : 0;
+}
+
+/* Number of visible rows, including row 0 ("off") */
+static uint32_t lut17_vis_count(uint8_t ft) {
+    uint32_t cat_cnt = s_catalog ? s_catalog_cnt : 0u;
+    uint32_t n = 0u;
+    for (uint32_t row = 0u; row <= cat_cnt; ++row)
+        n += (uint32_t)lut17_row_visible(row, ft);
+    return n;
+}
+
+/* Visible index -> catalog row (clamped to the last visible row) */
+static uint32_t lut17_vis_to_row(uint32_t v, uint8_t ft) {
+    uint32_t cat_cnt = s_catalog ? s_catalog_cnt : 0u;
+    uint32_t last = 0u;
+    for (uint32_t row = 0u; row <= cat_cnt; ++row) {
+        if (!lut17_row_visible(row, ft))
+            continue;
+        if (v == 0u)
+            return row;
+        v--;
+        last = row;
+    }
+    return last;
+}
+
+/* Catalog row -> visible index; *found = 0 when the row is filtered out */
+static uint32_t lut17_row_to_vis(uint32_t row, uint8_t ft, int *found) {
+    uint32_t v = 0u;
+    for (uint32_t r = 0u; r < row; ++r)
+        v += (uint32_t)lut17_row_visible(r, ft);
+    if (found)
+        *found = lut17_row_visible(row, ft);
+    return v;
+}
+
+static void lut17_sync_picker_scroll(uint32_t row) {
+    uint8_t ft = lut17_picker_filter();
+    int found = 0;
+    uint32_t sel = lut17_row_to_vis(row, ft, &found);
+    if (!found)
+        sel = 0u;
+    uint32_t total = lut17_vis_count(ft);
     uint32_t sc = (uint32_t)s_picker_scroll;
     if (sel < sc)
         sc = sel;
@@ -4431,7 +4839,10 @@ static void lut17_hud_render_badge(int32_t surf_w, int32_t surf_h) {
     str_append(badge, &pos, sizeof(badge), "LUT | ");
     str_append(badge, &pos, sizeof(badge),
                s_active_title[0] ? s_active_title : "Custom");
-    if (s_strength < 100) {
+    int paused = !lut17_style_allows(s5_photo_style_read());
+    if (paused) {
+        str_append(badge, &pos, sizeof(badge), "  格调不符");
+    } else if (s_strength < 100) {
         str_append(badge, &pos, sizeof(badge), "  ");
         str_append_u32(badge, &pos, sizeof(badge), (uint32_t)s_strength);
         str_append(badge, &pos, sizeof(badge), "%");
@@ -4451,8 +4862,9 @@ static void lut17_hud_render_badge(int32_t surf_w, int32_t surf_h) {
 
     s_api->gfx_fill_rrect(px - 1, py - 1, pill_w + 2, pill_h + 2, 18, 0xFFFFFF30u);
     s_api->gfx_fill_rrect(px, py, pill_w, pill_h, 17, 0x0B0D12BAu);
-    s_api->gfx_fill_rrect(px + 12, py + 13, 8, 8, 4, 0xF0AD14FFu);
-    lut17_draw_text_trunc(px + 28, py + 7, 1u, S5_UI_COL_WHITE, max_tw, 0, badge);
+    s_api->gfx_fill_rrect(px + 12, py + 13, 8, 8, 4, paused ? 0xA2A8B2FFu : 0xF0AD14FFu);
+    lut17_draw_text_trunc(px + 28, py + 7, 1u, paused ? S5_UI_COL_MUTED : S5_UI_COL_WHITE,
+                          max_tw, 0, badge);
 }
 
 static void lut17_hud_render_picker(int32_t surf_w, int32_t surf_h) {
@@ -4469,9 +4881,21 @@ static void lut17_hud_render_picker(int32_t surf_w, int32_t surf_h) {
     /* 2. Header bar with Lumix Amber accent + active slot counter */
     uint32_t sel = lut17_active_picker_row();
     lut17_sync_picker_scroll(sel);
+    uint8_t ft = lut17_picker_filter();
+    int sel_found = 0;
+    uint32_t vsel = lut17_row_to_vis(sel, ft, &sel_found);
+    uint32_t vtotal = lut17_vis_count(ft);
 
     s_api->gfx_fill_rrect(cx + 18, cy + 18, 4, 24, 2, 0xF0AD14FFu);
-    lut17_draw_text_trunc(cx + 32, cy + 16, 0u, S5_UI_COL_WHITE, cw - 156, 0, "LUT 滤镜");
+    char hdr[32];
+    uint32_t hpos = 0u;
+    hdr[0] = '\0';
+    str_append(hdr, &hpos, sizeof(hdr), "LUT 滤镜");
+    if (ft != LUT_STYLE_NONE) {
+        str_append(hdr, &hpos, sizeof(hdr), "  ");
+        str_append(hdr, &hpos, sizeof(hdr), (ft <= LUT_STYLE_MAX) ? LUT_STYLE_TAGS[ft] : "--");
+    }
+    lut17_draw_text_trunc(cx + 32, cy + 16, 0u, S5_UI_COL_WHITE, cw - 156, 0, hdr);
 
     char cnt[20];
     uint32_t cpos = 0u;
@@ -4482,24 +4906,28 @@ static void lut17_hud_render_picker(int32_t surf_w, int32_t surf_h) {
     } else if (sel == 0u) {
         str_copy(cnt, "直通", sizeof(cnt));
     } else {
-        str_append_u32(cnt, &cpos, sizeof(cnt), sel);
+        /* Position within the filtered list; "-" when the active LUT is filtered out */
+        if (sel_found)
+            str_append_u32(cnt, &cpos, sizeof(cnt), vsel);
+        else
+            str_append(cnt, &cpos, sizeof(cnt), "-");
         str_append(cnt, &cpos, sizeof(cnt), "/");
-        str_append_u32(cnt, &cpos, sizeof(cnt), s_catalog_cnt);
+        str_append_u32(cnt, &cpos, sizeof(cnt), vtotal - 1u);
         cnt_col = S5_UI_COL_AMBER;
     }
     lut17_draw_text_trunc(cx + cw - 138, cy + 20, 1u, cnt_col, 118, 1, cnt);
     s_api->gfx_fill_rrect(cx + 16, cy + 54, cw - 32, 1, 0, 0xFFFFFF24u);
 
     /* 3. Scrollable LUT catalog rows (6 visible rows) */
-    uint32_t cat_cnt = s_catalog ? s_catalog_cnt : 0u;
-    uint32_t total_rows = 1u + cat_cnt;
+    uint32_t total_rows = vtotal;
     int32_t list_y = cy + 62;
     int32_t row_h  = 48;
 
     for (uint32_t v = 0u; v < PICKER_VIS_ROWS; ++v) {
-        uint32_t row = (uint32_t)s_picker_scroll + v;
-        if (row >= total_rows)
+        uint32_t vi = (uint32_t)s_picker_scroll + v;
+        if (vi >= total_rows)
             break;
+        uint32_t row = lut17_vis_to_row(vi, ft);
         int32_t ry = list_y + (int32_t)v * row_h;
         int is_sel = (row == sel);
 
@@ -4632,23 +5060,28 @@ static int lut17_hud_on_key(void *ctx, uint32_t key) {
         if (lut17_is_trigger_key(key)) {
             s_picker_open = 1u;
             lut17_sync_picker_scroll(lut17_active_picker_row());
+            lut17_schedule_rescan_on_open();
             return 1;
         }
         return 0;
     }
 
     /* Expanded picker state: handle navigation / live preview / strength / collapse */
-    uint32_t cur = lut17_active_picker_row();
-    uint32_t total = 1u + s_catalog_cnt;
+    /* Navigate in filtered (visible) index space; a filtered-out active LUT steps to the list edges */
+    uint8_t ft = lut17_picker_filter();
+    int cur_found = 0;
+    uint32_t cur = lut17_row_to_vis(lut17_active_picker_row(), ft, &cur_found);
+    uint32_t total = lut17_vis_count(ft);
 
     if (key == S5_UI_KEY_UP || key == S5_UI_KEY_DIAL_L) {
-        uint32_t next = (cur == 0u) ? (total - 1u) : (cur - 1u);
-        lut17_picker_select_row(next);
+        uint32_t next = (!cur_found || cur == 0u) ? (total - 1u) : (cur - 1u);
+        lut17_picker_select_row(lut17_vis_to_row(next, ft));
         return 1;
     }
     if (key == S5_UI_KEY_DOWN || key == S5_UI_KEY_DIAL_R) {
-        uint32_t next = (cur + 1u >= total) ? 0u : (cur + 1u);
-        lut17_picker_select_row(next);
+        uint32_t next = !cur_found ? ((total > 1u) ? 1u : 0u)
+                                   : ((cur + 1u >= total) ? 0u : (cur + 1u));
+        lut17_picker_select_row(lut17_vis_to_row(next, ft));
         return 1;
     }
     if (key == S5_UI_KEY_LEFT) {
@@ -4686,8 +5119,10 @@ static int lut17_on_picker_action(void *ctx, const S5KeyEvent *ev) {
     }
     if (ev->ev_flags & S5_KEY_EV_PRESS) {
         s_picker_open = s_picker_open ? 0u : 1u;
-        if (s_picker_open)
+        if (s_picker_open) {
             lut17_sync_picker_scroll(lut17_active_picker_row());
+            lut17_schedule_rescan_on_open();
+        }
         if (s_api) {
             if (s_api->ui_invalidate) s_api->ui_invalidate();
             if (s_api->fw_commit_ui)  s_api->fw_commit_ui();
@@ -4699,8 +5134,30 @@ static int lut17_on_picker_action(void *ctx, const S5KeyEvent *ev) {
     return S5_KEY_PASS;
 }
 
+static int lut17_bound_to_delete(void) {
+    if (s_act_h != S5_KEY_INVALID_HANDLE && s_api &&
+        s_api->struct_size >= (uint32_t)(offsetof(S5CoreApi, key_action_get_binding) + sizeof(s_api->key_action_get_binding)) &&
+        s_api->key_action_get_binding) {
+        S5KeyBindingInfo bi;
+        if (s_api->key_action_get_binding(s_act_h, &bi) == 0)
+            return (bi.key_id == S5_KEY_ID_DELETE && bi.hold_key_id == 0u) ? 1 : 0;
+    }
+    return (s_picker_key == PICKER_KEY_FN1_DEL) ? 1 : 0;
+}
+
 static int lut17_on_phys_key(void *ctx, const S5KeyEvent *ev) {
-    if (!ev) return S5_KEY_PASS;
+    if (s_unloading || !ev) return S5_KEY_PASS;
+    /* Real DC-S5 hardware sets companion b1 bits (DELETE_LONG 0x1000 / BACK_ALT 0x4000)
+     * in the same key packet as b0 0x00000080 (Fn1/Delete). After Slot 0 (picker action)
+     * surgically strips b0 0x80 and toggles s_picker_open, Slot 1 (S5_KEY_ID_ANY) sees
+     * the leftover companion bit in the same tick; consume it silently (unless Shutter
+     * S1/S2 is pressed) so it neither self-collapses the picker nor leaks to firmware! */
+    if (lut17_is_live_shooting() && lut17_bound_to_delete() &&
+        (ev->key_id == S5_KEY_ID_DELETE_LONG || ev->key_id == S5_KEY_ID_BACK_ALT ||
+         ev->ui_key == S5_UI_KEY_DELETE_LONG) &&
+        (ev->b0_trig & (0x00000100u | 0x00000200u)) == 0u) {
+        return S5_KEY_CONSUME_ALL;
+    }
     if (!s_picker_open) {
         if (s_act_h != S5_KEY_INVALID_HANDLE && s_api &&
             s_api->struct_size >= (uint32_t)(offsetof(S5CoreApi, key_action_get_binding) + sizeof(s_api->key_action_get_binding)) &&
@@ -4858,7 +5315,7 @@ int s5_plugin_init(const S5CoreApi *api) {
         .int_min = 0, .int_max = 0, .int_step = 1, .int_fast_step = 1,
         .ctx = &s_mode, .get_val = get_i32, .set_val = set_mode, .format_val = format_mode,
     };
-    it_mode.int_max = (int16_t)s_catalog_cnt;
+    it_mode.int_max = (int16_t)MAX_SD_LUTS;
     it_mode.int_fast_step = (s_catalog_cnt >= 20u) ? 10 : 1;
     static const S5UiItemSpec it_str = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 3u, .kind = S5_UI_INT,
@@ -4877,7 +5334,7 @@ int s5_plugin_init(const S5CoreApi *api) {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 5u, .kind = S5_UI_ENUM,
         .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
         .label = "生效格调",
-        .enum_labels = STYLE_LABELS, .enum_count = 2u,
+        .enum_labels = STYLE_LABELS, .enum_count = 3u,
         .ctx = &s_all_styles, .get_val = get_i32, .set_val = set_all_styles,
     };
     static const S5UiItemSpec it_lv = {
@@ -4928,6 +5385,12 @@ int s5_plugin_init(const S5CoreApi *api) {
         .ctx = &s_picker_key, .get_val = get_i32, .set_val = set_picker_key,
         .format_val = format_picker_key,
     };
+    static const S5UiItemSpec it_rescan = {
+        .plugin_fourcc = FOURCC_LUT17, .item_id = 13u, .kind = S5_UI_ACTION,
+        .flags = 0u,
+        .label = "刷新LUT列表",
+        .on_action = on_rescan_luts,
+    };
 
     /* Page 1 (rows 0..5): daily shooting workflow controls */
     if (api->ui_register_item(l1, &it_en)     < 0) return -10;
@@ -4943,6 +5406,8 @@ int s5_plugin_init(const S5CoreApi *api) {
     if (api->ui_register_item(l1, &it_stat)   < 0) return -16;
     if (api->ui_register_item(l1, &it_log)    < 0) return -17;
     if (api->ui_register_item(l1, &it_picker) < 0) return -21;
+    /* Page 3 (row 12): live SD/LUMIX Lab LUT catalog rescan */
+    if (api->ui_register_item(l1, &it_rescan) < 0) return -22;
 
     if (api->struct_size >= (uint32_t)(offsetof(S5CoreApi, key_register_action) + sizeof(api->key_register_action)) &&
         api->key_register_action) {
@@ -4992,6 +5457,10 @@ int s5_plugin_init(const S5CoreApi *api) {
         if (s_hud_h >= 0)
             (void)api->ui_set_hud_visible(s_hud_h, (s_act_h != S5_KEY_INVALID_HANDLE || s_picker_key != PICKER_KEY_OFF) ? 1 : 0);
     }
+
+    /* Attach uiTSK heartbeat BL hook last (zero rollback needed on earlier errors; removed in lut17_on_deinit) */
+    (void)api->hook_bl(0x06475E62u /* uiTSK heartbeat BL */, (void *)lut17_hook_heartbeat,
+                       &s_id_hb, (void **)&s_next_hb);
 
     api->log_str("[lut17] initialized (CDU A/B + NEON + 3-Core SMP + PMU Profiler)\n");
     return 0;
