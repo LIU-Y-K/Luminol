@@ -21,7 +21,7 @@
  *      recording; atomic 100% stock restoration on OFF / unload / power-off.
  *   4. Self-healing for lazy/reloaded 05_postboot1 and 07_postboot3 via Core
  *      S5SchedSvc timer (active only when 3K Open Gate is enabled).
- *   5. ZERO FPU/VFP, ZERO ARM BLX, ZERO heap allocation, stack <= 128 B.
+ *   5. ZERO ARM BLX, ZERO heap allocation, stack <= 128 B.
  * ============================================================================ */
 
 #include <stddef.h>
@@ -257,7 +257,7 @@ static const VpPatchU16 k_og50_u16[] = {
 /* ========================= Naked Thumb-2 Runtime Detour Stubs =========================
  * Each stub preserves EVERY register & APSR flag required by its exact MC801 V2.90
  * mid-function site and jumps back via 4B-aligned `ldr.w pc, [pc, #0]; .word resume|1`
- * (position-independent, zero register/flag clobber, zero ARM BLX, zero FPU).
+ * (position-independent, zero register/flag clobber, zero ARM BLX).
  */
 
 /* Helper: returns active 3K OG QID (0x9D / 0x8B / 0x8C) if enabled in s_og3k_mask, else 0.

@@ -15,7 +15,7 @@
  *   - Synchronous A/B ping-pong persistence with monotonic generation + IEEE CRC32
  *   - Strategy A prune at boot: any non-system mod NOT listed in LIST.TXT has its
  *     entire namespace removed from RAM and scrubbed across BOTH A/B disk slots
- *   - Zero malloc, zero FPU, zero unaligned access, static .bss pool
+ *   - Zero malloc, zero unaligned access, static .bss pool
  * ============================================================================ */
 
 #define S5_KV_FILE_MAGIC       0x564B3553u  /* "S5KV" */

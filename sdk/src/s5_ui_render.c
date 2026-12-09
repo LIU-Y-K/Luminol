@@ -11,7 +11,7 @@
  *       * Full 10 MiB official osdover.bin multi-language vector glyph set (SC/TC/JA/EN)
  *         rendered natively in the same OpenVG eglSwapBuffers pass!
  *   - Complete OpenVG state save/restore (13 scalar/paint states + VG_CLEAR_COLOR + 4 matrices)
- *   - Zero FPU/VFP instructions in Core, zero malloc, zero per-frame GPU handle leaks
+ *   - SoftFP-ABI, zero malloc, zero per-frame GPU handle leaks
  */
 #include "s5_ui_abi.h"
 #include "s5_kv_abi.h"
@@ -104,7 +104,7 @@
 #define S5_FDL_SIZE_MAIN             32u         /* Style 0: Header / list labels & values (real-LCD ergonomics) */
 #define S5_FDL_SIZE_SUB              24u         /* Style 1: Sub-captions / toast / paging hints */
 
-/* IEEE-754 float32 — ZERO FPU/VFP
+/* IEEE-754 float32 color constants (passed as uint32_t bit-patterns via softfp OpenVG ABI)
  * Pure neutral charcoal hierarchy (#000000/#141414/#1F1F1F/#282828/#383838) + Panasonic Amber (#FFB316) signal */
 static const uint32_t C_BLACK[4]        = { 0x00000000u, 0x00000000u, 0x00000000u, 0x3F800000u }; /* #000000 sunken */
 static const uint32_t C_SURF[4]         = { 0x3DA0A0A1u, 0x3DA0A0A1u, 0x3DA0A0A1u, 0x3F800000u }; /* #141414 surface */
@@ -1026,7 +1026,7 @@ void s5_ui_render_shutdown(void) {
 #endif
 }
 
-/* Pure-integer proportional advance table for ASCII 0x20..0x7E in 1/32 em units (ZERO FPU!) */
+/* Pure-integer proportional advance table for ASCII 0x20..0x7E in 1/32 em units */
 static const uint8_t s_ascii_w32[95] = {
     10, 10, 13, 20, 19, 27, 23,  8, 12, 12, 16, 20, 10, 12, 10, 13, /* 0x20..0x2F: space..slash */
     19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 10, 10, 20, 20, 20, 18, /* 0x30..0x3F: 0-9 : ; < = > ? */

@@ -2,7 +2,7 @@
 #define S5_COMMON_STR_H
 
 /* Header-only freestanding string & integer-formatting helpers for Luminol Core & .s5p plugins.
- * Zero libc symbols, zero FPU, zero .rodata LUT relocations, --gc-sections friendly. */
+ * Zero libc symbols, zero .rodata LUT relocations, --gc-sections friendly. */
 
 #include <stdint.h>
 

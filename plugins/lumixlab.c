@@ -147,7 +147,7 @@ static const LabModelLit k_lab_lit_slots[5] = {
 };
 
 /* ============================================================================
- * Compact Relocatable Plugin State (Zero-FPU; HTTPS server lazily heap-allocated)
+ * Compact Relocatable Plugin State (HTTPS server lazily heap-allocated)
  * ============================================================================ */
 static const S5CoreApi *s_api            = 0;
 static S5CoreApi        s_api_store;

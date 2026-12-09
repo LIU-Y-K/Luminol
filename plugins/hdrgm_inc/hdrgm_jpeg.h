@@ -2,7 +2,7 @@
 #define S5_HDRGM_JPEG_H
 
 /* ============================================================================
- * Minimalist Zero-FPU, Zero-libc Grayscale Baseline JPEG Encoder for Gain Maps
+ * Minimalist Zero-libc Grayscale Baseline JPEG Encoder for Gain Maps
  *
  * - ITU-T T.81 Baseline DCT (SOF0, 1-component 8-bit grayscale, 1x1 MCU)
  * - Embeds ISO/TS 21496-1 APP2 + Ultra HDR hdrgm APP1 XMP automatically

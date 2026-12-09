@@ -19,7 +19,7 @@
  *        - Auto-hides in Luminol Panel, Stock Menu, Q-Menu, Dialogs, Blackout, Playback,
  *          and (by default, configurable) in Photo standby (0x0B397588 bit 2 == 0).
  *
- * ZERO FPU/VFP, ZERO libc/heap, ZERO OpenVG handle leaks, stack <= 512 B.
+ * ZERO libc/heap, ZERO OpenVG handle leaks, stack <= 512 B.
  */
 #include <stddef.h>
 #include "s5_plugin_abi.h"

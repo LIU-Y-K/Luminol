@@ -6,7 +6,7 @@
  *
  * Verified directly in 03_program.bin @ 0x070D58E4..0x070D7A3C (125 entries of
  * `{const char *name, uint32_t thumb_fn}` covering egl*, gl*OES, and vg*DMP).
- * Header-only, zero Core .bss/.text cost, Zero-FPU, freestanding.
+ * Header-only, zero Core .bss/.text cost, freestanding.
  * ============================================================================ */
 
 #include <stdint.h>

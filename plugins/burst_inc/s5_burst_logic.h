@@ -1,7 +1,7 @@
 #ifndef S5_BURST_LOGIC_H
 #define S5_BURST_LOGIC_H
 
-/* Pure-C, Zero-FPU, Zero-libc Burst Speed Unlocker & Telemetry Logic Header
+/* Pure-C, Zero-libc Burst Speed Unlocker & Telemetry Logic Header
  * Shared between plugins/burst.c (ARMv7 Thumb-2 S5P3) and tests/host_mock_test.c (ASan/UBSan). */
 
 #include <stddef.h>
