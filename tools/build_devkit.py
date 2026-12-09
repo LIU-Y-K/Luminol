@@ -148,31 +148,45 @@ EF_ARM_ABI_FLOAT_HARD = 0x00000400
 
 def _check_softfp_abi(elf: ELFFile, label: str, allow_fpu: bool = True) -> None:
     """Reject any -mfloat-abi=hard ELF (official DC-S5 V2.90 firmware strictly uses softfp),
-    and reject FP attributes when allow_fpu=False (Stage-1 Loader)."""
+    and reject FP/SIMD attributes when allow_fpu=False (Stage-1 Loader)."""
     _require(
         (elf["e_flags"] & EF_ARM_ABI_FLOAT_HARD) == 0,
         f"[{label}] SoftFP-ABI Gate FAILED: EF_ARM_ABI_FLOAT_HARD set in e_flags "
         f"(0x{elf['e_flags']:08X}); hard-float ABI breaks Panasonic firmware/S5CoreApi calls!",
     )
     attr_sec = elf.get_section_by_name(".ARM.attributes")
-    if attr_sec is not None and hasattr(attr_sec, "iter_subsections"):
-        for sub in attr_sec.iter_subsections():
-            if getattr(sub, "header", {}).get("vendor_name") != "aeabi":
-                continue
-            for subsub in sub.iter_subsubsections():
-                for attr in subsub.iter_attributes():
-                    tag_upper = str(attr.tag).upper()
+    _require(
+        attr_sec is not None and hasattr(attr_sec, "iter_subsections"),
+        f"[{label}] SoftFP-ABI Gate FAILED: missing or unreadable .ARM.attributes section",
+    )
+    seen_aeabi = False
+    for sub in attr_sec.iter_subsections():
+        if getattr(sub, "header", {}).get("vendor_name") != "aeabi":
+            continue
+        seen_aeabi = True
+        for subsub in sub.iter_subsubsections():
+            for attr in subsub.iter_attributes():
+                tag_upper = str(attr.tag).upper()
+                _require(
+                    not ((tag_upper == "TAG_ABI_VFP_ARGS" or attr.tag == 28) and attr.value != 0),
+                    f"[{label}] SoftFP-ABI Gate FAILED: TAG_ABI_VFP_ARGS={attr.value} "
+                    f"(hard-float VFP register arguments are forbidden; use -mfloat-abi=softfp)",
+                )
+                if not allow_fpu:
                     _require(
-                        not ((tag_upper == "TAG_ABI_VFP_ARGS" or attr.tag == 28) and attr.value != 0),
-                        f"[{label}] SoftFP-ABI Gate FAILED: TAG_ABI_VFP_ARGS={attr.value} "
-                        f"(hard-float VFP register arguments are forbidden; use -mfloat-abi=softfp)",
+                        not ((tag_upper == "TAG_FP_ARCH" or attr.tag == 10) and attr.value != 0),
+                        f"[{label}] Zero-FPU Gate FAILED: .ARM.attributes TAG_FP_ARCH={attr.value} "
+                        f"(target must compile with -mcpu=cortex-a7+nofp -mfloat-abi=soft)",
                     )
-                    if not allow_fpu:
-                        _require(
-                            not ((tag_upper == "TAG_FP_ARCH" or attr.tag == 10) and attr.value != 0),
-                            f"[{label}] Zero-FPU Gate FAILED: .ARM.attributes TAG_FP_ARCH={attr.value} "
-                            f"(target must compile with -mcpu=cortex-a7+nofp -mfloat-abi=soft)",
-                        )
+                    _require(
+                        not ((tag_upper == "TAG_ADVANCED_SIMD_ARCH" or attr.tag == 12) and attr.value != 0),
+                        f"[{label}] Zero-FPU Gate FAILED: .ARM.attributes TAG_ADVANCED_SIMD_ARCH={attr.value} "
+                        f"(target must compile with -mcpu=cortex-a7+nofp -mfloat-abi=soft)",
+                    )
+    _require(
+        seen_aeabi,
+        f"[{label}] SoftFP-ABI Gate FAILED: .ARM.attributes missing 'aeabi' vendor subsection",
+    )
 
 
 def audit_binary(elf_path: Path, su_files: list[Path], label: str, allow_fpu: bool = True) -> tuple[int, dict[str, int], int]:
