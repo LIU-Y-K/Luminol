@@ -27,7 +27,7 @@ import time
 import zlib
 from pathlib import Path
 
-from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB
+from capstone import Cs, CS_ARCH_ARM, CS_MODE_ARM, CS_MODE_THUMB
 from elftools.elf.elffile import ELFFile
 from elftools.elf.relocation import RelocationSection
 
@@ -146,13 +146,14 @@ def make_bl(pc: int, target: int) -> bytes:
 EF_ARM_ABI_FLOAT_HARD = 0x00000400
 
 
-def _check_softfp_abi(elf: ELFFile, label: str) -> None:
-    """Reject any -mfloat-abi=hard ELF (official DC-S5 V2.90 firmware strictly uses softfp)."""
-    if (elf["e_flags"] & EF_ARM_ABI_FLOAT_HARD) != 0:
-        raise RuntimeError(
-            f"[{label}] SoftFP-ABI Gate FAILED: EF_ARM_ABI_FLOAT_HARD set in e_flags "
-            f"(0x{elf['e_flags']:08X}); hard-float ABI breaks Panasonic firmware/S5CoreApi calls!"
-        )
+def _check_softfp_abi(elf: ELFFile, label: str, allow_fpu: bool = True) -> None:
+    """Reject any -mfloat-abi=hard ELF (official DC-S5 V2.90 firmware strictly uses softfp),
+    and reject FP attributes when allow_fpu=False (Stage-1 Loader)."""
+    _require(
+        (elf["e_flags"] & EF_ARM_ABI_FLOAT_HARD) == 0,
+        f"[{label}] SoftFP-ABI Gate FAILED: EF_ARM_ABI_FLOAT_HARD set in e_flags "
+        f"(0x{elf['e_flags']:08X}); hard-float ABI breaks Panasonic firmware/S5CoreApi calls!",
+    )
     attr_sec = elf.get_section_by_name(".ARM.attributes")
     if attr_sec is not None and hasattr(attr_sec, "iter_subsections"):
         for sub in attr_sec.iter_subsections():
@@ -160,10 +161,17 @@ def _check_softfp_abi(elf: ELFFile, label: str) -> None:
                 continue
             for subsub in sub.iter_subsubsections():
                 for attr in subsub.iter_attributes():
-                    if attr.tag == "TAG_ABI_VFP_args" and attr.value != 0:
-                        raise RuntimeError(
-                            f"[{label}] SoftFP-ABI Gate FAILED: TAG_ABI_VFP_args={attr.value} "
-                            f"(hard-float VFP register arguments are forbidden; use -mfloat-abi=softfp)"
+                    tag_upper = str(attr.tag).upper()
+                    _require(
+                        not ((tag_upper == "TAG_ABI_VFP_ARGS" or attr.tag == 28) and attr.value != 0),
+                        f"[{label}] SoftFP-ABI Gate FAILED: TAG_ABI_VFP_ARGS={attr.value} "
+                        f"(hard-float VFP register arguments are forbidden; use -mfloat-abi=softfp)",
+                    )
+                    if not allow_fpu:
+                        _require(
+                            not ((tag_upper == "TAG_FP_ARCH" or attr.tag == 10) and attr.value != 0),
+                            f"[{label}] Zero-FPU Gate FAILED: .ARM.attributes TAG_FP_ARCH={attr.value} "
+                            f"(target must compile with -mcpu=cortex-a7+nofp -mfloat-abi=soft)",
                         )
 
 
@@ -172,7 +180,7 @@ def audit_binary(elf_path: Path, su_files: list[Path], label: str, allow_fpu: bo
     map_by_addr: dict[int, str] = {}
     with elf_path.open("rb") as f:
         elf = ELFFile(f)
-        _check_softfp_abi(elf, label)
+        _check_softfp_abi(elf, label, allow_fpu=allow_fpu)
         text_idx = next(i for i, sec in enumerate(elf.iter_sections()) if sec.name == ".text")
         for s in elf.get_section_by_name(".symtab").iter_symbols():
             if s.name:
@@ -188,21 +196,23 @@ def audit_binary(elf_path: Path, su_files: list[Path], label: str, allow_fpu: bo
     if map_by_addr:
         pts = sorted(map_by_addr.items())
         code_spans = [
-            (lo, pts[idx + 1][0] if idx + 1 < len(pts) else text_end)
+            (lo, pts[idx + 1][0] if idx + 1 < len(pts) else text_end, tag)
             for idx, (lo, tag) in enumerate(pts)
-            if tag == "$t" and lo < text_end
+            if tag in ("$t", "$a") and lo < text_end
         ]
     else:
-        code_spans = [(text_addr, text_end)]
+        code_spans = [(text_addr, text_end, "$t")]
 
-    md = Cs(CS_ARCH_ARM, CS_MODE_THUMB)
-    for lo, hi in code_spans:
+    md_thumb = Cs(CS_ARCH_ARM, CS_MODE_THUMB)
+    md_arm = Cs(CS_ARCH_ARM, CS_MODE_ARM)
+    for lo, hi, tag in code_spans:
         chunk = text_bytes[lo - text_addr : hi - text_addr]
+        md = md_thumb if tag == "$t" else md_arm
         for insn in md.disasm(chunk, lo):
             m = insn.mnemonic.lower()
             if not allow_fpu and m.startswith(("v", "fld", "fst", "fcp", "fcv", "fmu", "fad", "fsu", "fdi")):
                 raise RuntimeError(f"[{label}] Zero-FPU Gate FAILED at 0x{insn.address:08X}: {insn.mnemonic} {insn.op_str}")
-            if m == "blx" and insn.op_str.strip().startswith("#"):
+            if tag == "$t" and m == "blx" and insn.op_str.strip().startswith("#"):
                 raise RuntimeError(f"[{label}] Zero-ARM-BLX Gate FAILED at 0x{insn.address:08X}: {insn.mnemonic} {insn.op_str}")
 
     max_stk = 0

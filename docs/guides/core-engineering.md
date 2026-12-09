@@ -30,7 +30,7 @@
       -mword-relocations -ffreestanding -fno-builtin -fno-stack-protector \
       -ffunction-sections -fdata-sections -fstack-usage -fno-optimize-sibling-calls -Wall -Wextra -Werror -Os
     ```
-  - **绝对禁止 `-mfloat-abi=hard`**（会破坏与原厂 Thumb-2 浮点函数及 `S5CoreApi` 的传参 ABI；Gate 3 通过 ELF `EF_ARM_ABI_FLOAT_HARD` 与 `.ARM.attributes` `TAG_ABI_VFP_args` 强检拦截）；裸机无 `libm`，`+ - * / sqrtf` 与类型转换直接生成 VFPv4 硬件指令，超越函数（`sinf`/`powf`/`expf` 等）仍需自行查表/多项式实现。
+  - **绝对禁止 `-mfloat-abi=hard`**（会破坏与原厂 Thumb-2 浮点函数及 `S5CoreApi` 的传参 ABI；Gate 3 通过 ELF `EF_ARM_ABI_FLOAT_HARD` 与 `.ARM.attributes` `TAG_ABI_VFP_ARGS` 强检拦截）；`float`/`double` 基础四则运算（`+ - * /`）、比较与 32 位整型互转直接生成零外部依赖 VFPv4 硬件指令；但裸机 `-nostdlib -fno-builtin` 无 `libm`/`libgcc`，平方根请用内联 `vsqrt.f32`/`vsqrt.f64`（勿直接调 `sqrtf`），超越函数（`sinf`/`powf`/`expf` 等）须自行查表/多项式实现，且避免 64 位整型与浮点直转（会引入 `__aeabi_l2f`/`__aeabi_d2lz` 等外部符号）。
   - **Stage-1 Loader（`loader/` `@ 0x070FA000`）与 CPU3 Linux 内核模块（`s5_sae.ko`）**继续保持 **`Zero-FPU`**（`-mcpu=cortex-a7+nofp -mfloat-abi=soft`）。
 - **5 道强制自动化门禁**：
   1. **Gate 1**：解包 Safe-Updater v2.1 基线，核验 SSOT 注册表 **`124` 函数符号 + `23` RAM 变量 + `30` Hook 指纹**（与 `47+2` 保护红线）及内存版图零重叠（原生官方 FDL 字库，0 TTF 构建步骤）。

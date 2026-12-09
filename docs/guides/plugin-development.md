@@ -71,7 +71,7 @@ flowchart LR
 
 1. **严格 FAT32 8.3 文件名**：`plugins/<stem>.c`、`<stem>.s5p` 及读写的所有 SD 路径段必须为 ASCII `[A-Za-z0-9_-]`，主名 `1..8`、扩展名 `0..3`（防止 `<= 32 GB` FAT32 卡返 `0xA402`）。
 2. **零外部链接符号**：仅 `#include "s5_plugin_abi.h"`，全部能力经 `const S5CoreApi *api` 调用；字符串/内存辅助函数请写 `static`。
-3. **默认硬件 FPU / NEON (`softfp`，严禁 `hard` 与 `libm`)**：所有插件默认以 `-mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=softfp` 编译，可直接使用 `float`/`double`（基础 `+ - * / sqrtf`）与 `<arm_neon.h>`（无需添加任何 `/* S5_ALLOW_NEON */` 注释）；但裸机无 `libm`（超越函数 `sinf`/`powf` 等须自行实现），且严禁 `-mfloat-abi=hard`。
+3. **默认硬件 FPU / NEON (`softfp`，严禁 `hard` 与 `libm`/`libgcc`)**：所有插件默认以 `-mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=softfp` 编译，可直接使用 `float`/`double` 基础运算（`+ - * /`、比较及 32 位整型互转）与 `<arm_neon.h>`（无需添加任何 `/* S5_ALLOW_NEON */` 注释）；但裸机 `-nostdlib -fno-builtin` 无 `libm`/`libgcc`，平方根请用内联 `vsqrt.f32`/`vsqrt.f64`（勿直接调 `sqrtf`），超越函数（`sinf`/`powf` 等）须自行实现，避免 64 位整型与浮点直转（会引入 `__aeabi_l2f`/`__aeabi_d2lz`），且严禁 `-mfloat-abi=hard`。
 4. **分层内存放置（小态进 `.bss`，大缓冲走 `api->heap_alloc`）**：小型控制状态与 `< 16 KiB` 缓冲放 `static` 全局变量（加载器自动清零）；**`>= 16 KiB` 大数据缓冲（LUT、壁纸、音频 PCM、帧缓存等）一律使用 `api->heap_alloc(size, align)` 按需分配并在不用时 `api->heap_free(ptr)`**，严禁手写 `07_postboot3` 硬编码地址或直接裸调官方 `0x067E2E80`！
 5. **DMA 缓冲 64B L1 缓存行对齐**：任何参与 SDMMC/音频/显示 DMA 的静态缓冲必须标注 `__attribute__((aligned(64)))`（Cortex-A7 L1 D-Cache 线宽 64 B，避免与相邻变量共享缓存行被 `dcache_clean_inv` 误伤）；使用 `api->heap_alloc` 时默认已满足 `>= 64 B` 对齐（DMP 位图/音频 DMA 请传 `align = 128u`）。
 6. **零非对齐访问**：强制 `-mno-unaligned-access`，二进制反序列化逐字节拼装。
