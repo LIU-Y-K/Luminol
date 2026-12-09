@@ -582,6 +582,7 @@ def main() -> None:
             "# menu_bg.s5p\n"
             "# flash.s5p\n"
             "# shutoff.s5p\n"
+            "# cn_lang.s5p\n"
             "# burst.s5p\n"
             "# sd_fix.s5p\n"
             "# netssh.s5p  # Wi-Fi Wire v2.0 remote debug (cleartext AP/LAN; requires S5___V29_DEVKIT_NET.bin)\n"
