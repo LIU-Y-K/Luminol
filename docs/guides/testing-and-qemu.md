@@ -116,7 +116,7 @@ flowchart TB
    - 执行 `python3 tools/sdkgen.py`（校验 `registry/s5_v29.json` 内存地图互不重叠且不越界 47 处保护区）；
    - 拦截误提交的固件/媒体/构建产物、`MC801e.upd` 与非 FAT32 8.3 插件源码，并校验全部 Python 与 Node.js ESM 脚本语法。
 2. **`L1-L2 Build, Host Tests & ARMv7 Safety Audits`（`build-and-audit`）**：
-   - 执行 `python3 tools/build_devkit.py --no-firmware --sanitize-host`（SSOT 代码生成 + Host 单测与 ASan/UBSan 复测 + `arm-none-eabi-gcc` 全量交叉编译 `S5_DK.BIN`、全部 `plugins/*.c` 与 Stage-1 Loader，并强制通过 Zero-FPU/opt-in NEON、Zero-ARM-BLX、栈 `<= 1,024 B`、重定位与 8.3 审计）；
+   - 执行 `python3 tools/build_devkit.py --no-firmware --sanitize-host`（SSOT 代码生成 + Host 单测与 ASan/UBSan 复测 + `arm-none-eabi-gcc` 全量交叉编译 `S5_DK.BIN`、全部 `plugins/*.c`（默认 VFPv4/NEON `softfp`）与 Stage-1 Loader（Zero-FPU），并强制通过 SoftFP-ABI、Zero-ARM-BLX、栈 `<= 1,024 B`、重定位与 8.3 审计）；
    - 执行 `python3 tools/doctor.py` 与 `deploy_sd.py` / `bake_s5l.py` / `make_bg.py` 离线冒烟测试；
    - 自动输出 Core 内存余量与插件审计摘要表，并上传带 1:1 `SHA256SUMS.txt` 的纯开源产物（`S5_DK.BIN`、`MODS/*.s5p`、`LIST.TXT`、`s5_devkit_loader.bin`、`mod_manifest.json`）。
 3. **可选全量固件与 L2 QEMU 验证门禁（`qemu-full`）**：

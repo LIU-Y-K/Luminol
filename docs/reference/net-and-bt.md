@@ -162,7 +162,7 @@ if (s_api->net_is_enabled()) {
 | **4. 显式关闭严格零开销** | 默认 `net_en = 0`。关闭时 `s5_net_poll()` 首分支立即返回，0 次 ICC 写入、0 次 `0x87A00000` 读写；Linux `s5netd` 阻塞睡眠在内核 `read(/dev/icc2)`，0% CPU、0 socket、0 `/dev/mem`，且卸载 `s5_sae.ko` 回收内核补丁与 1 MiB DMA 缓冲。 | QEMU Test 1 实证：多轮轮询 **0 次 ICC 门铃**、`0x87A00000` `0xA5` 哨兵字节 100% 未触碰。 |
 | **5. 协议内存安全与抗远程溢出** | 帧头长度严格上界拦截（`S5_FRM_EXEC` 拒绝 `len >= 256`，单帧上限校验），`cmd_next_tok()` 拒绝超长 token 静默截断，内存读取地址封顶 `0xFFFE0000`，`trace_add`/`call` 仅放行核验代码区间并叠加 `s5_addr_is_protected()` High-VA 规范化检查。 | Host 单测 + QEMU `test_netssh_qemu.py` 回归验证通过。 |
 | **6. 认证抗爆破与诚实安全边界** | ① S5Wire v2.0 明确声明为 **AP/受信局域网明文调试协议**（UI 标注「调试服务(明文)」），不提供公网加密保障；② 口令校验采用恒定时间 `ssh_ct_eq()`；③ `SshServer` 全局跨会话失败退避熔断（5 次失败全服锁定 30s，10+ 次锁定 120s）；④ 握手 30s / 空闲 300s 自动超时防单会话死锁；⑤ `A:\SSH.CFG` 逐行解析忽略注释，UI 仅显示「默认口令/自定义口令」不泄露明文；关闭重启服务即自动重载口令。 | QEMU 端到端认证与退避锁定验证通过。 |
-| **7. FAT32 8.3 与编译期二进制门禁** | `s5_file_validate_83()` 强制总长 `< 64`、大写 `A:\`/`B:\`、仅 `\`、无尾点、无路径穿越、严格 `base<=8 / ext<=3`；`build_devkit.py` 解析 ARM ELF `$t/$a/$d` 映射符号精确审计 Zero-FPU 与 Zero-ARM-BLX；`S5_DK.BIN` 与 `.s5p` 最大单函数栈深严格低于 `1024 B`。 | Gate 1～5 全部通过；QEMU Test 4 实测非法路径 `rc=1` 拦截。 |
+| **7. FAT32 8.3 与编译期二进制门禁** | `s5_file_validate_83()` 强制总长 `< 64`、大写 `A:\`/`B:\`、仅 `\`、无尾点、无路径穿越、严格 `base<=8 / ext<=3`；`build_devkit.py` 解析 ARM ELF 属性与 `$t/$a/$d` 映射符号精确审计 SoftFP-ABI（Stage-1 Loader 强检 Zero-FPU）与 Zero-ARM-BLX；`S5_DK.BIN` 与 `.s5p` 最大单函数栈深严格低于 `1024 B`。 | Gate 1～5 全部通过；QEMU Test 4 实测非法路径 `rc=1` 拦截。 |
 
 ---
 
@@ -175,7 +175,7 @@ if (s_api->net_is_enabled()) {
 | `out/S5___V29_DEVKIT_NET.bin` | `90,238,464 B`；46/48 分区与官方 0 B 差异；`[30] rootfs1` 仅精确 `+4` 文件（`s5netd` + `S99-s5netd` + `s5_sae.ko` + `hostapd_sae`） | `python3 tools/build_net_firmware.py --official <S5___V29.bin>`<br>`node safe-updater/tools/verify_s5_v29_flash_safety.mjs out/S5___V29_DEVKIT_NET.bin --strict --allow-partition rootfs1` |
 | `build/s5netd` | ~28 KiB 静态零 glibc ARMv7 ELF（`e_flags=0x05000200`，0 VFP/NEON，0 Thumb） | 随 `build_net_firmware.py` 构建并逐文件审计权限与 `O_CLOEXEC` |
 | `build/s5_sae.ko` | Linux 3.18 ARMv7 内核模块（`wlan_gen3.ko` **11 处代码补丁 + 3 处 IE 表槽 + 6 项 `mtk_p2p_ops` cfg80211 回调**、`try_module_get` 锁定、`rmmod` 完整还原 + `/proc/s5_dma` 缓存直读节点） | `python3 tools/verify_s5_sae.py --strict`（强制 `nm -u == ["kallsyms_lookup_name", "printk"]`、Zero-FPU） |
-| `out/S5_DK.BIN` & `.s5p` | 256 KiB Core + `netssh.s5p` / `lumixlab.s5p`（Zero-FPU / Zero-ARM-BLX / `max_stack <= 1024 B`） | `python3 tools/build_devkit.py --mod-only --all-tests`（覆盖 Host 单测与 QEMU `core`/`netssh`/`lumixlab` 全回归） |
+| `out/S5_DK.BIN` & `.s5p` | 256 KiB Core + `netssh.s5p` / `lumixlab.s5p`（`NEON-VFPv4 (softfp)` / Zero-ARM-BLX / `max_stack <= 1024 B`） | `python3 tools/build_devkit.py --mod-only --all-tests`（覆盖 Host 单测与 QEMU `core`/`netssh`/`lumixlab` 全回归） |
 
 ### 4.2 真机启用与 `A:\SSH.CFG` 配置 `[实机验证]`
 

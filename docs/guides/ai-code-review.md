@@ -18,7 +18,7 @@
    - 通读全部新增/改动文件与对应测试，重点审查：**并发路径、错误处理路径、异常/畸形输入路径、停用/热卸载/关机拆卸路径**。
 3. **运行本机可执行的实证门禁**
    ```bash
-   # 1. 无固件快速构建 + Gate 1-3 静态门禁（8.3 / Zero-FPU / Zero-ARM-BLX / max_stack<=1024B / Reloc / .bss）
+   # 1. 无固件快速构建 + Gate 1-3 静态门禁（8.3 / SoftFP-ABI / Zero-ARM-BLX / max_stack<=1024B / Reloc / .bss）
    python3 tools/build_devkit.py --no-firmware
    # 若环境具备安全底座与宿主 Sanitizer，优先执行：
    python3 tools/build_devkit.py --mod-only --sanitize-host
@@ -44,7 +44,7 @@
 | :---: | :--- | :--- |
 | **R1** | **FAT32 严格 8.3 命名** | `plugins/<stem>.c`、输出 `.s5p` 及**所有运行时构造的 SD 路径**均须为纯 ASCII `[A-Za-z0-9_-]`（目录段 `1..8` 无后缀，文件名主名 `1..8` + 后缀 `0..3`）。动态拼接写盘路径前应调 `api->file_validate_83()`；绝不创建 `MC801e.upd`。 |
 | **R2** | **保护区与内存版图红线** | 不得绕过 Hook 引擎写入 49 个运行时保护区（含 Safe-Updater `@ 0x070F8000`、Stage-1 `@ 0x070FA000`）、不得写 `20_osdover`（`0x0F000000..0x0F9FFFFF`）、不得硬编码 `07_postboot3` 洞穴地址（须统一经 [`sdk/include/s5_memmap.h`](../../sdk/include/s5_memmap.h) / `S5HeapSvc::alloc`）。 |
-| **R3** | **Zero-FPU / Opt-in NEON** | 默认零浮点指令；仅重算力 DSP/图像插件允许在源文件前 1,024 B 声明 `/* S5_ALLOW_NEON */`（`softfp`，严禁 `hard`）。 |
+| **R3** | **SoftFP FPU / NEON 规范** | Core 与全部插件默认启用 `-mfpu=neon-vfpv4 -mfloat-abi=softfp`（严禁 `hard` 与 `libm` 外部符号）；仅 Stage-1 Loader 与 CPU3 Linux 内核模块 (`s5_sae.ko`) 保持 Zero-FPU。 |
 | **R4** | **栈预算与非对齐安全** | 单函数栈 `<= 1,024 B`，严禁 VLA；严格满足 `-mno-unaligned-access`，二进制反序列化须逐字节拼装。 |
 | **R5** | **分层内存放置** | `.bss` 保持精简（建议 `<= 64 KiB`）；`>= 16 KiB` 缓冲一律懒分配走 `api->heap_alloc(size, align)`，停用/卸载即 `heap_free()`；严禁直接裸调官方 `0x067E2E80`。 |
 | **R6** | **零外部符号与无 C UB** | 插件仅 `#include "s5_plugin_abi.h"` 与公共头文件，辅助函数写 `static`；严查 C 未定义行为（对负数有符号左移、32 位整数加乘溢出、无符号减法下溢、越界访问、未初始化内存读取）。 |
@@ -183,7 +183,7 @@
 1. 先阅读 `AGENTS.md`、`plugins/AGENTS.md`、`docs/reference/abi-v3.md`、`docs/guides/ai-code-review.md` 及相关领域文档；对照改动调用的 Core 服务，核实 `core/` 与 `sdk/src/` 的真实实现，不轻信注释。
 2. 检查 `git diff --stat origin/main...HEAD`，运行本机可执行的验证命令（至少 `python3 tools/build_devkit.py --no-firmware`、相关 Host 单测与 `python3 tools/check_docs.py`；如支持，追加 `--sanitize-host` 与 QEMU 套件），记录真实编译指标。
 3. 逐项覆盖 6 大审查维度：
-   - 红线与编译卫生（FAT32 8.3 含 `file_validate_83`、49 保护区、Zero-FPU/NEON softfp、栈<=1024B、无对齐问题、.bss/heap 分层、无 C UB）；
+   - 红线与编译卫生（FAT32 8.3 含 `file_validate_83`、49 保护区、SoftFP-ABI/无 `hard`/无 `libm`、栈<=1024B、无对齐问题、.bss/heap 分层、无 C UB）；
    - ABI v3 三阶段生命周期（`on_register` < 1ms、`on_config_ready` / `s5_sched` <= 4ms、`on_deinit(UNLOAD & POWER_OFF)` 在 `s5_heap_shutdown()` 与代码页清零前 100% 静默）；
    - 并发/RTOS/锁（禁滥用裸 `cre_tsk`、小栈调 VFS、优先级反转、TCB 冲突/TID 泄漏、共享缓冲锁保护、TOCTOU、屏障、丢唤醒）；
    - DMA 64B/128B 对齐（含结构体内部偏移）与 I/D-Cache 一致性；

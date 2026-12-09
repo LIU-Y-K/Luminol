@@ -1,4 +1,3 @@
-/* S5_ALLOW_NEON */
 /* SpektraFilm In-Camera Real-Time 81-Wavelength Spectral Film Engine (spktr.s5p)
  *
  * [BETA BUILD — Beta 测试版]

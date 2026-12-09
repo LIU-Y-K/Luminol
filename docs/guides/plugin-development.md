@@ -10,7 +10,7 @@
 | 层级 | 依赖项 | 要求 / 用途 | 探测 / 安装 |
 | :--- | :--- | :--- | :--- |
 | **最小插件编译** | **ARM GNU Toolchain** (`arm-none-eabi-gcc`/`objcopy`) | GCC `14.2+`，编译 ARMv7-A Cortex-A7 Thumb-2 `.s5p` 插件与 `S5_DK.BIN` | 自动探测 `S5_ARM_BIN` / `PATH`（可用 `--arm-bin` 覆盖） |
-| **最小插件编译** | **Python 3** + `capstone` / `pyelftools` | Python `3.10+`，构建脚本、反汇编审计（Zero-FPU / Zero-ARM-BLX / 8.3）与 `S5P3` 封装 | `pip install -r requirements.txt`（**零外部 TTF 字体依赖**，Core 文本直调相机原生 FDL 矢量字库） |
+| **最小插件编译** | **Python 3** + `capstone` / `pyelftools` | Python `3.10+`，构建脚本、反汇编审计（SoftFP-ABI / Zero-ARM-BLX / 8.3）与 `S5P3` 封装 | `pip install -r requirements.txt`（**零外部 TTF 字体依赖**，Core 文本直调相机原生 FDL 矢量字库） |
 | **完整门禁与仿真** | **Node.js** (`>= 20.15`，零 npm 依赖) + 宿主 **`gcc`** | 5 轮 AES-128-CBC 拆包/打包、Safe-Updater v2.1 `--strict` 与 Gate 2 Host 单测 | 系统 `PATH` 中的 `node` / `gcc` |
 | **完整门禁与仿真** | **QEMU ARM** (`qemu-system-arm` `8.2+`) + `Pillow`/`numpy`（可选） | L2 HLE 5 套件（46 项）及 L3 `pvc03v` 全启动链（`./qemu/build_qemu.sh`）；`Pillow`/`numpy` 仅用于可视化/LUT 测试 | 自动探测 `S5_QEMU` / `qemu/build/qemu-system-arm` / `PATH` |
 
@@ -27,7 +27,7 @@ python3 tools/doctor.py
 ```mermaid
 flowchart LR
     S1["1. 规划与寻址<br/>查 s5_v29.json<br/>定 UI 形态/Hook 点"] --> S2["2. 编码实现<br/>plugins/my_mod.c<br/>纯 C + S5CoreApi"]
-    S2 --> S3["3. 编译与静态审计<br/>8.3 / Zero-FPU / 栈<=1KB<br/>Reloc 白名单 -> .s5p"]
+    S2 --> S3["3. 编译与静态审计<br/>8.3 / SoftFP-ABI / 栈<=1KB<br/>Reloc 白名单 -> .s5p"]
     S3 --> S4["4. 自动化验证<br/>Host 单测 + QEMU<br/>(L2 + L3)"]
     S4 --> S5["5. SD 卡部署<br/>deploy_sd.py 或手动拷入<br/>显式写入 LIST.TXT"]
     S5 --> S6["6. 维护与演进<br/>全局设置查状态 / 调序<br/>停用自动清理 KV"]
@@ -71,7 +71,7 @@ flowchart LR
 
 1. **严格 FAT32 8.3 文件名**：`plugins/<stem>.c`、`<stem>.s5p` 及读写的所有 SD 路径段必须为 ASCII `[A-Za-z0-9_-]`，主名 `1..8`、扩展名 `0..3`（防止 `<= 32 GB` FAT32 卡返 `0xA402`）。
 2. **零外部链接符号**：仅 `#include "s5_plugin_abi.h"`，全部能力经 `const S5CoreApi *api` 调用；字符串/内存辅助函数请写 `static`。
-3. **默认 Zero-FPU（支持 Opt-in NEON）**：日常用整数或预编码 IEEE-754 位模式；重算力插件可在源文件前 1024 B 加 `/* S5_ALLOW_NEON */` 启用 `-mfpu=neon-vfpv4 -mfloat-abi=softfp`（严禁 `hard`）。
+3. **默认硬件 FPU / NEON (`softfp`，严禁 `hard` 与 `libm`)**：所有插件默认以 `-mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=softfp` 编译，可直接使用 `float`/`double`（基础 `+ - * / sqrtf`）与 `<arm_neon.h>`（无需添加任何 `/* S5_ALLOW_NEON */` 注释）；但裸机无 `libm`（超越函数 `sinf`/`powf` 等须自行实现），且严禁 `-mfloat-abi=hard`。
 4. **分层内存放置（小态进 `.bss`，大缓冲走 `api->heap_alloc`）**：小型控制状态与 `< 16 KiB` 缓冲放 `static` 全局变量（加载器自动清零）；**`>= 16 KiB` 大数据缓冲（LUT、壁纸、音频 PCM、帧缓存等）一律使用 `api->heap_alloc(size, align)` 按需分配并在不用时 `api->heap_free(ptr)`**，严禁手写 `07_postboot3` 硬编码地址或直接裸调官方 `0x067E2E80`！
 5. **DMA 缓冲 64B L1 缓存行对齐**：任何参与 SDMMC/音频/显示 DMA 的静态缓冲必须标注 `__attribute__((aligned(64)))`（Cortex-A7 L1 D-Cache 线宽 64 B，避免与相邻变量共享缓存行被 `dcache_clean_inv` 误伤）；使用 `api->heap_alloc` 时默认已满足 `>= 64 B` 对齐（DMP 位图/音频 DMA 请传 `align = 128u`）。
 6. **零非对齐访问**：强制 `-mno-unaligned-access`，二进制反序列化逐字节拼装。
@@ -267,14 +267,14 @@ python3 tools/build_devkit.py --mod-only
 python3 tools/build_devkit.py --mod-only --all-tests
 ```
 
-`build_devkit.py` 为每个 `plugins/<stem>.c` 使用 `-mword-relocations` + `-fno-optimize-sibling-calls` + 零基址链接脚本 `s5_plugin.ld` (`-Wl,--emit-relocs`) 编译封装为 `S5P3` v3（二进制结构见 [`abi-v3.md`](../reference/abi-v3.md)），并强制通过 **5 项静态门禁**：FAT32 8.3 文件名、Zero-FPU（除非 `/* S5_ALLOW_NEON */`）、Zero-ARM-BLX、单函数栈 `<= 1024 B`、重定位白名单（仅 PC 相对 + 4B 对齐 `R_ARM_ABS32`/`R_ARM_TARGET1`，零未定义外部符号）。
+`build_devkit.py` 为每个 `plugins/<stem>.c` 使用 `-mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=softfp` + `-mword-relocations` + `-fno-optimize-sibling-calls` + 零基址链接脚本 `s5_plugin.ld` (`-Wl,--emit-relocs`) 编译封装为 `S5P3` v3（二进制结构见 [`abi-v3.md`](../reference/abi-v3.md)），并强制通过 **5 项静态门禁**：FAT32 8.3 文件名、SoftFP-ABI（禁 `hard`）、Zero-ARM-BLX、单函数栈 `<= 1024 B`、重定位白名单（仅 PC 相对 + 4B 对齐 `R_ARM_ABS32`/`R_ARM_TARGET1`，零未定义外部符号）。
 
 ### 常见构建门禁失败速查
 
 | 构建门禁错误 | 含义 | 常见原因与修复 |
 | :--- | :--- | :--- |
 | `FAT32 8.3 Gate FAILED` | 文件名超出 8.3 上限 | 将 `plugins/<stem>.c` 缩至 `<= 8` ASCII 字符，防止实机 FAT32 返 `0xA402` |
-| `Zero-FPU Gate FAILED` | 检测到 VFP/NEON 指令 | 误写 `float`/`double` 或浮点除法，改为整数运算（或显式加 `/* S5_ALLOW_NEON */`） |
+| `SoftFP-ABI Gate FAILED` | 检测到 `hard-float` ELF | 严禁 `-mfloat-abi=hard`（会破坏原厂固件及 `S5CoreApi` ABI），始终使用 `softfp` |
 | `Stack Gate FAILED` | 单函数栈 `> 1024 B` 或 VLA | 禁用 VLA；小数组放 `static .bss`，大缓冲改走 `api->heap_alloc()` |
 | `WARN: large static .bss (> 64 KiB)` | 插件 `.bss` 过大挤占 Arena | 将 `>= 16 KiB` 数据缓冲迁至 `api->heap_alloc()` / `api->heap_free()` |
 | `Reloc Gate FAILED: undefined external symbol` | 引用未定义外部符号 | 误调 `memcpy`/`strlen`/`s5_fw_*`，改走 `api->*` 或写 `static` 实现 |

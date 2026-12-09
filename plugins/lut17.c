@@ -1,4 +1,3 @@
-/* S5_ALLOW_NEON */
 /* High-Precision 17^3 Direct-YCbCr SOOC JPEG LUT Plugin (lut17.s5p)
  *
  * Key upgrades over legacy 9^3 6-bit 0xBEEF JPEG baking:

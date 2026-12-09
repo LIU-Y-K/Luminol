@@ -22,23 +22,20 @@
 
 ### 1.3 编译参数与强制 5 门禁流水线（`tools/build_devkit.py`）
 
-- **默认安全编译模式（Zero-FPU）**：
-  ```text
-  arm-none-eabi-gcc -mcpu=cortex-a7+nofp -mthumb -mfloat-abi=soft -mno-unaligned-access \
-    -mword-relocations -ffreestanding -fno-builtin -fno-stack-protector \
-    -ffunction-sections -fdata-sections -fstack-usage -fno-optimize-sibling-calls -Wall -Wextra -Werror -Os
-  ```
-- **NEON / VFPv4-D32 按需启用模式（Opt-in）** `[实机][反汇编]`：
-  - 实机验证（`neontst.c` 15/15 PASS）与 RTOS 内核反汇编（`0x068E4684..0x068F9CFC`）均证实 DC-S5 Cortex-A7 完整支持 **VFPv4-D32 + NEONv2 (`d0..d31` / `q0..q15`)**，且 IRQ 抢占与任务切换均完整保存/恢复全部 `d0..d31` 与 `FPSCR`。
-  - 若图像/DSP 类插件确实需要 SIMD 加速，在源文件**前 1024 字节内**加入注释标记 `/* S5_ALLOW_NEON */`，`build_devkit.py` 将自动切换为：
+- **默认编译模式（VFPv4-D32 + NEONv2 `softfp`）** `[实机][反汇编]`：
+  - 实机验证（`neontst.c` 15/15 PASS）与原厂 RTOS 内核反汇编（`0x068E49E8..0x068E4A24` / `0x068F8E94..0x068F8EA4` / `0x068F9A10..0x068F9B80`）及官方固件本身（`03_program` 约 3.5 万条、`05_postboot1` 约 9.5 千条 VFP 指令）均证实：DC-S5 Cortex-A7 全程启用 **VFPv4-D32 + NEONv2 (`d0..d31` / `q0..q15`)**，且 IRQ 中断与主动/抢占任务切换均无条件完整保存/恢复全部 `d0..d31` 与 `FPSCR`，调用约定统一为 **`softfp`**（原厂 OpenVG `vgTranslate`/`vgScale`/`vgSetf` 均经 `r0..r3` 传浮点参数）。
+  - Core (`S5_DK.BIN`) 与全部 `.s5p` 插件默认直接启用硬件 FPU/NEON（无需 `/* S5_ALLOW_NEON */` 注释标记）：
     ```text
-    -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=softfp
+    arm-none-eabi-gcc -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mthumb -mfloat-abi=softfp -mno-unaligned-access \
+      -mword-relocations -ffreestanding -fno-builtin -fno-stack-protector \
+      -ffunction-sections -fdata-sections -fstack-usage -fno-optimize-sibling-calls -Wall -Wextra -Werror -Os
     ```
-  - **绝对禁止 `-mfloat-abi=hard`**（会破坏与 `S5CoreApi` 及原厂 Thumb-2 函数的浮点传参 ABI）。
+  - **绝对禁止 `-mfloat-abi=hard`**（会破坏与原厂 Thumb-2 浮点函数及 `S5CoreApi` 的传参 ABI；Gate 3 通过 ELF `EF_ARM_ABI_FLOAT_HARD` 与 `.ARM.attributes` `TAG_ABI_VFP_args` 强检拦截）；裸机无 `libm`，`+ - * / sqrtf` 与类型转换直接生成 VFPv4 硬件指令，超越函数（`sinf`/`powf`/`expf` 等）仍需自行查表/多项式实现。
+  - **Stage-1 Loader（`loader/` `@ 0x070FA000`）与 CPU3 Linux 内核模块（`s5_sae.ko`）**继续保持 **`Zero-FPU`**（`-mcpu=cortex-a7+nofp -mfloat-abi=soft`）。
 - **5 道强制自动化门禁**：
   1. **Gate 1**：解包 Safe-Updater v2.1 基线，核验 SSOT 注册表 **`124` 函数符号 + `23` RAM 变量 + `30` Hook 指纹**（与 `47+2` 保护红线）及内存版图零重叠（原生官方 FDL 字库，0 TTF 构建步骤）。
   2. **Gate 2**：Host 原生单元测试（Thumb-16/32 序言分类器、链式 Hook 增删/回滚、UI 框架、A/B KV 存储、DevLink PTP、托管动态 DRAM 堆 `s5_heap`）。
-  3. **Gate 3**：ARMv7 交叉编译 + 5 项二进制审计——**FAT32 8.3 文件名**、**Zero-FPU（除非 Opt-in `S5_ALLOW_NEON`）**、**Zero-ARM-BLX**、**单函数静态栈 `<= 1024 B`（禁 VLA）**、**重定位白名单（仅 PC 相对 + 4B 对齐 `R_ARM_ABS32`/`R_ARM_TARGET1`，零未定义符号）**，以及 `.bss` 起始偏移零填充与 `> 64 KiB` 静态 `.bss` 膨胀警告。
+  3. **Gate 3**：ARMv7 交叉编译 + 5 项二进制审计——**FAT32 8.3 文件名**、**SoftFP-ABI 强检（禁 `hard`，Stage-1 Loader 强检 Zero-FPU）**、**Zero-ARM-BLX**、**单函数静态栈 `<= 1024 B`（禁 VLA）**、**重定位白名单（仅 PC 相对 + 4B 对齐 `R_ARM_ABS32`/`R_ARM_TARGET1`，零未定义符号）**，以及 `.bss` 起始偏移零填充与 `> 64 KiB` 静态 `.bss` 膨胀警告。
   4. **Gate 4**：零依赖 5 轮 AES-128-CBC 重打包 + `safe-updater v2.1 --strict`（`FAIL=0, WARN=0`）硬门禁。
   5. **Gate 5**：真实 `qemu-system-arm` (Cortex-A7) 14 场景仿真 + **16 个 L2 套件**（含官方 1.75 GiB DRAM 后端验证）与 L3 `pvc03v` / `deploy`（详见 [`testing-and-qemu.md`](testing-and-qemu.md)）。
 
@@ -191,7 +188,7 @@
 
 ### 4.3 3 核 SMP uITRON 多核加速、NEON 与音频插件要点
 
-- **为什么不用 DMP GPU 做 24MP 滤镜**：DC-S5 的 **DMP SMAPH-H GPU** 为固定管线 OpenVG 1.1 / OpenGL ES-CM 1.1（**无 Shader、无 Compute**），且受 UI 线程单上下文与纹理尺寸限制，**24MP 图像处理应使用 CPU 3 核 SMP + Opt-in NEON (`softfp`)** `[反汇编][实机]`。
+- **为什么不用 DMP GPU 做 24MP 滤镜**：DC-S5 的 **DMP SMAPH-H GPU** 为固定管线 OpenVG 1.1 / OpenGL ES-CM 1.1（**无 Shader、无 Compute**），且受 UI 线程单上下文与纹理尺寸限制，**24MP 图像处理应使用 CPU 3 核 SMP + 硬件 VFPv4/NEON (`softfp`)** `[反汇编][实机]`。
 - **3 核 SMP uITRON 并行原语**（`03_program`，`[反汇编][QEMU]`）：
   - `cre_tsk (0x063BF4AD)`（传静态 `.bss` 栈跳过堆分配）、`set_tsk_affinity (0x06479F67)`、`sta_tsk (0x0647ED1D)`、`wup_tsk (0x0674E755)`、`tslp_tsk (0x066F2485)`、`get_pri (0x0675B789)`；非阻塞/超时信号量 `twai_sem (0x0677BAE2)`（优先于无限阻塞 `0x066C23AC` 防 UI 死锁）；**1 ms SYSTIM Tick 计数器 `0x08AB6394`**（注：`0x08AB6398` 为中断嵌套深度）。
   - 典型模式：主拍照任务与 2 个绑核 Worker 线程采用 16 行静态原子 work-stealing 分片，配合行级 `dcache_clean_inv`/`dcache_clean`，显著压缩 24MP 处理耗时。
@@ -243,7 +240,7 @@
 | 13 | 通道 4 盲刷早于 `postboot`，改坏 `postboot` 也能救砖 | `uiTSK001` 进通道 4 前无限等 TID 254 加载全部 `postboot1..5` 并校验 `"LOAD"` 后发 Event 125 | `postboot2/4` 硬锁、`postboot1/3/5` 强检完整 28B `"LOAD"` 段表 |
 | 14 | 通道 4 任意卡槽均可；`0x0681E9DE` 可改 `0xE009` | 槽 1 有卡即不查槽 2；`0xE009` 带着 `r0=0` 返回打废全部镜头升级 | 救砖卡放槽 1 且禁 `MC801e.upd`；`0x0681E9DE` 仅允许 `0xD009` 或 `0xE00A` |
 | 15 | 固件 48 分区里只有 `loader`/EEPROM 不能动，其余皆可通道 4 救回 | **`[32] usbcharge`** 是外部 STM32 Cortex-M0 充电芯片固件，Phase D 在写 NAND 前烧录，坏即硬件砖；`hdr[0x20..23]` 改错会跳 Phase C 抹校准 | 严格执行 Safe-Updater v2.1 23 硬锁分区 + 48 保护区（`1,965,678 B`）+ 头硬锁 |
-| 16 | DC-S5 RTOS 不保存 VFP，绝不能用 NEON | 反汇编内核 + 实机 15/15 验证 RTOS 完整保存 `d0..d31` + `FPSCR` | 默认保持 Zero-FPU；重算力插件可 Opt-in `/* S5_ALLOW_NEON */` (`softfp`) |
+| 16 | DC-S5 RTOS 不保存 VFP，绝不能用 FPU/NEON | 反汇编内核（`0x068E49E8`/`0x068F8E94`/`0x068F9A10`）+ 实机 15/15 验证 RTOS 无条件完整保存 `d0..d31` + `FPSCR` | Core 与全部插件默认启用 VFPv4/NEON (`softfp`，严禁 `hard`)；仅 Stage-1 Loader 与 CPU3 内核模块保持 Zero-FPU |
 
 ---
 

@@ -92,7 +92,7 @@ typedef struct S5PluginCtx {
 } S5PluginCtx;
 
 #define S5_PLG_FLAG_NONE        0u
-#define S5_PLG_FLAG_ALLOW_NEON  (1u << 0)
+#define S5_PLG_FLAG_ALLOW_NEON  (1u << 0) /* Legacy/informational: VFPv4-D32 + NEONv2 (softfp) is enabled by default for all plugins */
 
 typedef struct S5PluginDesc {
     uint32_t    magic;          /* S5_PLUGIN_DESC_MAGIC ("S5D3") */

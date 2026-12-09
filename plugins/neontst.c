@@ -1,5 +1,4 @@
-/* S5_ALLOW_NEON
- * Crash-Safe Incremental ARMv7-A NEON SIMD & VFPv4-D32 Verification Plugin (neontst.s5p)
+/* Crash-Safe Incremental ARMv7-A NEON SIMD & VFPv4-D32 Verification Plugin (neontst.s5p)
  *
  * Safety-first execution model:
  *   - ZERO NEON instructions executed during on_register() (boot is 100% crash-free).
