@@ -14,7 +14,7 @@
    - 勿手改 `sdk/include/generated/*`，改 [`registry/s5_v29.json`](registry/s5_v29.json) 后运行 `python3 tools/sdkgen.py`；
    - `loader/` 与 `safe-updater/` 涉及刷机与救砖安全，改动须附完整反汇编、`--strict` 与 L3 `pvc03v` 验证。
 3. **单一职责与干净基线**：一个 PR 聚焦一件事；提交前同步最新主干，不夹带无关格式化改动。
-4. **内存、缓存与生命周期规范**：严格遵循 [`docs/reference/memory-map.md`](docs/reference/memory-map.md) 与 [`plugins/AGENTS.md`](plugins/AGENTS.md)——`-Wall -Wextra -Werror` 零告警、默认 Zero-FPU（按需 `/* S5_ALLOW_NEON */`）、单函数栈 `<= 1,024 B`、`>= 16 KiB` 缓冲走 `api->heap_alloc()`、DMA `64 B`（纹理 `128 B`）对齐，并实现 `S5PluginDesc::on_deinit(ctx, reason)`（区分 `UNLOAD` 与 `POWER_OFF`，多轮热卸载 `heap_get_stats()` 归零）。
+4. **内存、缓存与生命周期规范**：严格遵循 [`docs/reference/memory-map.md`](docs/reference/memory-map.md) 与 [`plugins/AGENTS.md`](plugins/AGENTS.md)——`-Wall -Wextra -Werror` 零告警、默认启用硬件 VFPv4/NEON (`softfp`，严禁 `hard` 与 `libm` 外部符号)、单函数栈 `<= 1,024 B`、`>= 16 KiB` 缓冲走 `api->heap_alloc()`、DMA `64 B`（纹理 `128 B`）对齐，并实现 `S5PluginDesc::on_deinit(ctx, reason)`（区分 `UNLOAD` 与 `POWER_OFF`，多轮热卸载 `heap_get_stats()` 归零）。
 
 ---
 

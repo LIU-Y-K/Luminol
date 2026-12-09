@@ -4,7 +4,7 @@
 /* ============================================================================
  * ISO/TS 21496-1 + Ultra HDR (hdrgm / GContainer) + CIPA DC-007 MPF Builder
  *
- * 100% Zero-FPU, Zero-libc, freestanding, -mno-unaligned-access safe C.
+ * 100% Zero-libc, freestanding, -mno-unaligned-access safe C.
  *
  * Produces JPEG metadata that activates native HDR/EDR rendering on:
  *   - iOS 18+ / macOS Sequoia+ (ISO 21496-1 APP2 + MPF)

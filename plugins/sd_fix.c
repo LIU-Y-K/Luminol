@@ -1,7 +1,7 @@
 /* SD Card Driver Fix & Diagnostics Plugin: sd_fix.s5p (strict FAT32 8.3, Native ABI v3)
  *
  * Addresses verified Panasonic Lumix DC-S5 (MC801 V2.90) native RTOS SDD driver bugs
- * (zero NAND writes, 100% hot-unloadable, Zero-FPU, < 256 B .bss):
+ * (zero NAND writes, 100% hot-unloadable, < 256 B .bss):
  *
  *   1. UHS-I 200 mA Current-Limit Lock Bug (Bug #1):
  *      - Stock Sdd_IocCardInit requests CMD6 Group 4 = 0x40 (UHS-II 2.88W); standard UHS-I

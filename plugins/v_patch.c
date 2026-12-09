@@ -49,7 +49,7 @@
  *          record-start deadlock at 07_postboot3:0x07737D82 rcv_mbx across all bitrates).
  *        - 4K/C4K/4K-A ALL-I (0x0090..B8): 100% untouched native stock 400M 4:2:2 10-bit H.264.
  *
- * ZERO FPU/VFP, ZERO libc/heap, ZERO SD I/O inside hooks or dram_sleep teardown, stack <= 256 B.
+ * ZERO libc/heap, ZERO SD I/O inside hooks or dram_sleep teardown, stack <= 256 B.
  */
 #include <stddef.h>
 #include "s5_plugin_abi.h"

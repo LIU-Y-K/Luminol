@@ -2,7 +2,7 @@
 """L2 Cortex-A7 QEMU E2E Verification for cn_lang.s5p (Pure-RAM Zero-EEPROM 27-Language Unlock).
 
 Verifies on real Panasonic V2.90 03_program + 05_postboot1 binaries:
-  1. Clean plugin load (Zero-FPU, Zero-ARM-BLX, max_stack <= 64B, 0 EEPROM / 0 NAND writes).
+  1. Clean plugin load (SoftFP-ABI, Zero-ARM-BLX, max_stack <= 64B, 0 EEPROM / 0 NAND writes).
   2. Default Stock passthrough preserves native language ID untouched.
   3. Switching to SC (ID 6) / TC (ID 7) / JA (ID 0) intercepts 0x0727B8F4 & 0x073635D8 cleanly.
   4. Compact 5-item wraparound (Stock -> SC -> TC -> JA -> EN -> Stock) & Extended 27-language mode.

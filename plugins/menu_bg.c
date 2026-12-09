@@ -1,4 +1,3 @@
-/* S5_ALLOW_NEON */
 /* Official Panasonic Menu Wallpaper Plugin: menu_bg.s5p (strict FAT32 8.3)
  *
  * Beautifies ALL OFFICIAL Panasonic Lumix DC-S5 dark menus (NOT Luminol's own menu!)
@@ -688,7 +687,7 @@ static const S5PluginDesc g_menubg_desc = {
     .magic           = S5_PLUGIN_DESC_MAGIC,
     .abi_major       = S5_PLUGIN_ABI_MAJOR,
     .name            = "menu_bg",
-    .flags           = S5_PLG_FLAG_ALLOW_NEON,
+    .flags           = S5_PLG_FLAG_NONE,
     .on_register     = menubg_on_register,
     .on_config_ready = menubg_on_config_ready,
     .on_deinit       = menubg_on_deinit,

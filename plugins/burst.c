@@ -20,7 +20,7 @@
  *   - S5IrqSpinlock (< 5 us pure RAM only; zero locks held across FW/FS/UI calls) + atomic in-flight counter.
  *   - Native Core S5_UI_FLAG_PERSIST for KV (zero SD I/O inside boot replay or set_val).
  *   - Core owns 0x0644F9BE dram_sleep teardown; on_deinit(UNLOAD) removes hooks + drains in-flight hook callers.
- *   - Zero-FPU, Zero-NEON, Zero-libc, aligned(64) log DMA buffer, single-function stack <= 1024 B.
+ *   - Zero-libc, aligned(64) log DMA buffer, single-function stack <= 1024 B.
  */
 #include <stddef.h>
 #include <stdint.h>

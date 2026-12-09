@@ -1,4 +1,3 @@
-/* S5_ALLOW_NEON */
 /* SpektraFilm In-Camera Real-Time 81-Wavelength Spectral Film Engine (spktr.s5p)
  *
  * [BETA BUILD — Beta 测试版]
@@ -3874,7 +3873,7 @@ static const S5PluginDesc g_spktr_desc = {
     .magic           = S5_PLUGIN_DESC_MAGIC,
     .abi_major       = S5_PLUGIN_ABI_MAJOR,
     .name            = "spktr",
-    .flags           = S5_PLG_FLAG_ALLOW_NEON,
+    .flags           = S5_PLG_FLAG_NONE,
     .on_register     = spktr_on_register,
     .on_config_ready = spktr_on_config_ready,
     .on_deinit       = spktr_deinit_v3,

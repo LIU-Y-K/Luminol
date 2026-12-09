@@ -1,5 +1,4 @@
-/* S5_ALLOW_NEON
- * Crash-Safe Incremental ARMv7-A NEON SIMD & VFPv4-D32 Verification Plugin (neontst.s5p)
+/* Crash-Safe Incremental ARMv7-A NEON SIMD & VFPv4-D32 Verification Plugin (neontst.s5p)
  *
  * Safety-first execution model:
  *   - ZERO NEON instructions executed during on_register() (boot is 100% crash-free).
@@ -901,7 +900,7 @@ static const S5PluginDesc g_neontst_desc = {
     .magic           = S5_PLUGIN_DESC_MAGIC,
     .abi_major       = S5_PLUGIN_ABI_MAJOR,
     .name            = "neontst",
-    .flags           = S5_PLG_FLAG_ALLOW_NEON,
+    .flags           = S5_PLG_FLAG_NONE,
     .on_register     = neontst_on_register,
     .on_config_ready = 0,
     .on_deinit       = neontst_deinit_v3,

@@ -1,4 +1,4 @@
-/* Lumix DC-S5 (V2.9) DevKit Unified Core Physical Key Hook & Global Action Service (Zero-FPU)
+/* Lumix DC-S5 (V2.9) DevKit Unified Core Physical Key Hook & Global Action Service
  *
  * Centralizes:
  *   1. Full hardware-verified catalog of 97 DC-S5 physical buttons, dials, joysticks,

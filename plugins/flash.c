@@ -293,7 +293,7 @@ static volatile uint8_t s_ttl_hw_fail = 0u; /* 0=OK, 1=G0(mode), 2=G1(ae), 3=TV,
 static volatile uint8_t s_mb_fail     = 0u; /* 0=OK, 1=OFF, 2=RDY0, 3=TTL, 4=HND, 5=CFG0 */
 
 /* ============================================================================
- * Dual-Alias Memory & Thumb-2 Patching Primitives (Zero-FPU, 16-bit Alignment Safe)
+ * Dual-Alias Memory & Thumb-2 Patching Primitives (16-bit Alignment Safe)
  * ============================================================================ */
 
 static inline uint16_t mem_read_u16(uint32_t va) {
@@ -1966,7 +1966,7 @@ static void flash_hook_power_off(void) {
 }
 
 /* ============================================================================
- * Luminol UI Callbacks & Telemetry Formatters (Zero-FPU)
+ * Luminol UI Callbacks & Telemetry Formatters
  * ============================================================================ */
 
 static void str_copy(char *dst, const char *src, uint32_t cap) {

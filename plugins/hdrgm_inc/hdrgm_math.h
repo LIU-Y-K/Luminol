@@ -4,7 +4,7 @@
 /* ============================================================================
  * Luminol HDR Gain Map Fixed-Point Math & Tone-Mapping LUT Generator
  *
- * 100% Zero-FPU, Zero-libc, freestanding C (compiles identically on ARMv7-A
+ * 100% Zero-libc, freestanding C (compiles identically on ARMv7-A
  * Cortex-A7 Thumb-2 and host clang/gcc tests).
  *
  * Conventions:
@@ -133,7 +133,7 @@ static inline uint8_t hdrgm_lin_q12_to_srgb8(uint32_t lin_q12) {
     return (uint8_t)(out > 255u ? 255u : out);
 }
 
-/* Rebuild 256-entry SDR Tone Map + Gain Map + Chroma Scale LUTs (Zero-FPU).
+/* Rebuild 256-entry SDR Tone Map + Gain Map + Chroma Scale LUTs (pure integer).
  * max_stops_q2: headroom in 0.25 EV units (8 = +2.0 EV, 12 = +3.0 EV, 16 = +4.0 EV). */
 static inline void hdrgm_rebuild_luts(HdrGmLut *lut, uint8_t input_cs, uint8_t max_stops_q2) {
     if (!lut) return;

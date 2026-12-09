@@ -47,7 +47,7 @@ static char       s_cfg_pass[32];
 static SshServer *s_ssh_srv     = 0; /* Lazily allocated via Core s5_heap only when enabled (0 B when OFF!) */
 
 /* ============================================================================
- * Helpers (Zero-libc, Zero-FPU, stack-bounded)
+ * Helpers (Zero-libc, stack-bounded)
  * ============================================================================ */
 
 static void netssh_append_str(char *buf, uint32_t *pos, uint32_t cap, const char *s) {

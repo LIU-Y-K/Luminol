@@ -1,6 +1,6 @@
 /* Manual Dual Native ISO Plugin (AUTO / FORCE LOW / FORCE HIGH): dualiso.s5p (strict FAT32 8.3)
  *
- * Pure volatile RAM implementation — ZERO code patches, ZERO hooks, ZERO NEON/FPU, ZERO SD I/O!
+ * Pure volatile RAM implementation — ZERO code patches, ZERO hooks, ZERO SD I/O!
  * Disassembly-verified addresses in stock Lumix DC-S5 (MC801 V2.90) 03_program.bin:
  *   - 0x063029D0 [7:4]: Rec (Still/Movie capture) Dual Native ISO override (read by 0x064B0C68)
  *                       0 = AUTO (stock), 1 = FORCE LOW (LCG), 2 = FORCE HIGH (HCG).

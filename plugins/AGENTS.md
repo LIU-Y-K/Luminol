@@ -17,7 +17,7 @@ Applies when creating or editing `plugins/*.c` (and `plugins/*_inc/*.h`). Read [
    - Stack: `<= 1,024 B` per function (no VLA).
    - `.bss`: keep small (`<= 64 KiB`); use `static` only for control state and `< 16 KiB` buffers.
    - Buffers `>= 16 KiB` (LUTs, WAV PCM, wallpapers, frame buffers): allocate lazily via `S5HeapSvc::alloc(size, align)` (`64 B` default, `128 B` for DMP GPU/audio DMA) and release on disable/unload. Never hardcode `07_postboot3` cave addresses.
-5. **Zero-FPU Default & Opt-in NEON**: Keep integer math by default. For heavy DSP/imaging plugins, add `/* S5_ALLOW_NEON */` within the first 1,024 bytes of the `.c` file (`softfp` only).
+5. **Default Hardware FPU/NEON (`softfp`)**: VFPv4-D32 (`float`/`double`) and NEONv2 (`<arm_neon.h>`) are enabled by default for all plugins (`-mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=softfp`, no `/* S5_ALLOW_NEON */` marker needed). **Never use `-mfloat-abi=hard`** (breaks Panasonic firmware & `S5CoreApi` ABI), avoid `libm` transcendals (`sinf`/`powf` — no libc/libm), and keep every function stack `<= 1,024 B`.
 6. **UI Hygiene**: Guard deferred `ui_invalidate()` calls with `ui_is_open()` so background boot hydration does not trigger spurious `commit_ui()` frames. Keep all menus/HUDs within the `960×640` visible viewport.
 
 ## Mandatory Verification After Plugin Edits

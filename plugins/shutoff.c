@@ -80,7 +80,7 @@
  *      driver validity (including +0x01), and DEINIT before Stage 1, before Stage 2, and before
  *      post-settle PI sampling; verifies >= 2 ms real monotonic PI warmup elapsed before trusting
  *      SW0/SW1/SW2; executes lockout-independent leaf hardware cutoff after abort drain.
- *   4. Zero-FPU, Zero-ARM-BLX, Zero-libc/heap, plugin frame stack <= 256 B, .bss < 128 B.
+ *   4. Zero-ARM-BLX, Zero-libc/heap, plugin frame stack <= 256 B, .bss < 128 B.
  */
 #include <stddef.h>
 #include <stdint.h>

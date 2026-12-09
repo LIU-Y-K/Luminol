@@ -75,7 +75,7 @@ typedef uint32_t (*fs_read_fn)(uint32_t fd, void *buf, uint32_t flags, uint32_t 
 typedef uint32_t (*fs_close_fn)(uint32_t fd, uint32_t flags);
 
 /* ============================================================================
- * Compact Relocatable State (~5.5 KiB .bss total — Zero-FPU, Zero-libc)
+ * Compact Relocatable State (~5.5 KiB .bss total — Zero-libc)
  * ============================================================================ */
 static const S5CoreApi *s_api = 0;
 static S5KvHandle       s_kv  = S5_KV_INVALID_HANDLE;
@@ -154,7 +154,7 @@ static const char *const SLOT_ENUM_LABELS[SFX_SLOT_COUNT] = {
 };
 
 /* ============================================================================
- * Pure-Integer Helpers (Zero-FPU, Zero-libgcc, Unaligned-Safe)
+ * Pure-Integer Helpers (Zero-libgcc, Unaligned-Safe)
  * ============================================================================ */
 
 static uint16_t rd_u16le(const uint8_t *p) {

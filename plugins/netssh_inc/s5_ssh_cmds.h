@@ -5,7 +5,7 @@
  * LumiMod DC-S5 (MC801 V2.9) Extended SSH Command Suite (netssh.s5p v1.1)
  *
  * All commands run inside the hot-pluggable SD plugin (0 B added to S5_DK.BIN,
- * 0 B NAND patch, Zero-FPU, pure ASCII output -> 0 B font pack growth).
+ * 0 B NAND patch, pure ASCII output -> 0 B font pack growth).
  *
  * Categories:
  *   1. Camera Telemetry & Live Params : cam_info, cam_set, toast, ui, beep, kv_flush

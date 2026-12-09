@@ -21,7 +21,7 @@
  *      `Hxxxxxxx.JPG` in strict 1-to-1 FIFO order (preserving native EXIF
  *      160x120 thumb and MPF 1920x1280 playback preview).
  *
- * Zero-FPU, Zero-libc, strict FAT32 8.3, <=1 KiB function stack, heap-backed
+ * Zero-libc, strict FAT32 8.3, <=1 KiB function stack, heap-backed
  * 64B-aligned DMA buffers, S5TaskMutex concurrency, interruptible shutdown.
  */
 #include <stddef.h>
