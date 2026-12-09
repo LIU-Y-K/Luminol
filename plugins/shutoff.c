@@ -1,14 +1,14 @@
 /* Power-Off Shutter Curtain Close Plugin: shutoff.s5p (strict FAT32 8.3)
  *
  * Closes the DC-S5 mechanical focal-plane rear curtain over the image sensor on
- * the NEXT physical Power Switch OFF (one-shot sensor dust protection for lens
- * swaps), using Panasonic's native stock MSHUT two-stage driver (0x0657A54E +
- * 0x0657A618) and native next-boot automatic curtain re-cock recovery (task67
- * @ 0x06705544 -> 0x06708DD8 -> 0x067AFE58).
+ * physical Power Switch OFF (one-shot or persistent every-power-off sensor dust
+ * protection for lens swaps), using Panasonic's native stock MSHUT two-stage
+ * driver (0x0657A54E + 0x0657A618) and native next-boot automatic curtain
+ * re-cock recovery (task67 @ 0x06705544 -> 0x06708DD8 -> 0x067AFE58).
  *
- * Luminol Submenu ("关机快门帘") — Minimal Single-Option Design (ZERO SD I/O):
- *   - 关机关闭快门帘 : 关 (Off, default) / 仅下一次关机 (Once — RAM-only one-shot)
- *   - 当前运行状态   : Armed status (未启用 (常开) / 待命 (仅下一次关机), highlights when armed)
+ * Luminol Submenu ("关机快门帘") — Minimal Single-Option Design (ZERO Power-Off SD I/O):
+ *   - 关机关闭快门帘 : 关 (Off) / 仅下一次关机 (Once, one-shot) / 每次关机 (Always, default, KV-persisted)
+ *   - 当前运行状态   : Armed status (未启用 (常开) / 待命 (仅下一次关机) / 常驻待命 (每次关机), highlights when armed)
  *   - 硬件安全检测   : Read-only battery voltage, calibration & MSHUT health snapshot
  *
  * Disassembly-Verified MC801 V2.90 Addresses (03_program.bin, outside all 49 redlines):
@@ -211,16 +211,29 @@
 
 #define SHTO_EV_SENTINEL            0xFFFFFFFFu
 
-/* User mode enum (strictly Off / Once — single option, RAM-only) */
+/* User mode enum (Off / Once one-shot / Always KV-persisted) */
 #define SHTO_MODE_OFF               0
 #define SHTO_MODE_ONCE              1
-#define SHTO_MODE_COUNT             2u
+#define SHTO_MODE_ALWAYS            2
+#define SHTO_MODE_COUNT             3u
 
-/* Unified atomic plugin lifecycle state (eliminates s_mode / s_poff_ran / s_deinited races) */
+/* Unified atomic plugin lifecycle state (eliminates multi-variable races):
+ *   OFF           -> idle, power-off passes straight through
+ *   ARMED_ONCE    -> armed for next physical power-off only (consumed to OFF)
+ *   ARMED_ALWAYS  -> armed for every physical power-off (persisted via Core KV;
+ *                    transitions to DONE_ALWAYS on close to block S4/S6 double-fire
+ *                    while preserving UI/KV value = SHTO_MODE_ALWAYS)
+ *   RUNNING_ONCE  -> actively executing MSHUT close (claimed from ARMED_ONCE)
+ *   RUNNING_ALWAYS-> actively executing MSHUT close (claimed from ARMED_ALWAYS)
+ *   DONE_ALWAYS   -> close attempted/finished in ALWAYS mode this boot
+ *   DEINIT        -> permanently latched on unload / dram_sleep teardown */
 #define SHTO_ST_OFF                 0u
-#define SHTO_ST_ARMED               1u
-#define SHTO_ST_RUNNING             2u
-#define SHTO_ST_DEINIT              3u
+#define SHTO_ST_ARMED_ONCE          1u
+#define SHTO_ST_ARMED_ALWAYS        2u
+#define SHTO_ST_RUNNING_ONCE        3u
+#define SHTO_ST_RUNNING_ALWAYS      4u
+#define SHTO_ST_DONE_ALWAYS         5u
+#define SHTO_ST_DEINIT              6u
 
 /* Diagnostic flags in g_shto_diag.diag_flags */
 #define SHTO_DF_WORKERS_ACTIVE_EXIT 0x00000001u
@@ -310,8 +323,9 @@ static S5HookId          s_hk_poff_s6   = S5_HOOK_INVALID_ID;
 static poff_save_fn      s_next_poff_s4 = 0;
 static poff_save_fn      s_next_poff_s6 = 0;
 
-static volatile uint32_t s_state        = SHTO_ST_OFF;
+static volatile uint32_t s_state        = SHTO_ST_ARMED_ALWAYS;
 static volatile uint32_t s_active_cb    = 0u;
+static volatile uint32_t s_config_ready = 0u;
 
 /* Exported in .bss for QEMU / DevLink telemetry inspection */
 ShtoDiagState g_shto_diag;
@@ -319,6 +333,7 @@ ShtoDiagState g_shto_diag;
 static const char *const SHTO_MODE_LABELS[SHTO_MODE_COUNT] = {
     "关",
     "仅下一次关机",
+    "每次关机",
 };
 
 /* ========================= Safe Volatile & Formatting Helpers ========================= */
@@ -591,7 +606,8 @@ static void shto_run_power_off_close(void) {
         return;
 
     /* Fast-path check before touching any hardware or mutating state */
-    if (s_state != SHTO_ST_ARMED)
+    uint32_t init_st = s_state;
+    if (init_st != SHTO_ST_ARMED_ONCE && init_st != SHTO_ST_ARMED_ALWAYS)
         return;
 
     uint32_t reason = 0u;
@@ -609,8 +625,28 @@ static void shto_run_power_off_close(void) {
         return;
     }
 
-    /* Atomically claim exclusive ownership: ARMED -> RUNNING (blocks S4/S6 double-fire & UI races) */
-    if (!__sync_bool_compare_and_swap(&s_state, SHTO_ST_ARMED, SHTO_ST_RUNNING))
+    /* Atomically claim exclusive ownership: ARMED_* -> RUNNING_* (blocks S4/S6 double-fire & UI races) */
+    uint32_t claimed_st = SHTO_ST_OFF;
+    uint32_t running_st = SHTO_ST_OFF;
+    for (uint32_t tries = 0u; tries < SHTO_CAS_MAX_RETRIES; ++tries) {
+        uint32_t cur = s_state;
+        if (cur == SHTO_ST_ARMED_ONCE) {
+            if (__sync_bool_compare_and_swap(&s_state, cur, SHTO_ST_RUNNING_ONCE)) {
+                claimed_st = SHTO_ST_ARMED_ONCE;
+                running_st = SHTO_ST_RUNNING_ONCE;
+                break;
+            }
+        } else if (cur == SHTO_ST_ARMED_ALWAYS) {
+            if (__sync_bool_compare_and_swap(&s_state, cur, SHTO_ST_RUNNING_ALWAYS)) {
+                claimed_st = SHTO_ST_ARMED_ALWAYS;
+                running_st = SHTO_ST_RUNNING_ALWAYS;
+                break;
+            }
+        } else {
+            return;
+        }
+    }
+    if (claimed_st == SHTO_ST_OFF)
         return;
 
     uint32_t t_start = rd_u32(VA_RTOS_TICK_MS_U32);
@@ -684,7 +720,7 @@ static void shto_run_power_off_close(void) {
         /* Switch flipped back ON during pre-actuation warmup: preserve ARMED for next real power-off */
         if (live_sw_rc == SHTO_RC_SKIP_AUTO_OFF) {
             shto_log_diag();
-            (void)__sync_bool_compare_and_swap(&s_state, SHTO_ST_RUNNING, SHTO_ST_ARMED);
+            (void)__sync_bool_compare_and_swap(&s_state, running_st, claimed_st);
             return;
         }
         goto finish;
@@ -922,8 +958,10 @@ static void shto_run_power_off_close(void) {
 
 finish:
     shto_log_diag();
-    /* Atomically release RUNNING -> OFF (preserves SHTO_ST_DEINIT if deinit occurred) */
-    (void)__sync_bool_compare_and_swap(&s_state, SHTO_ST_RUNNING, SHTO_ST_OFF);
+    /* Atomically release RUNNING_* -> OFF (for ONCE) or DONE_ALWAYS (for ALWAYS, blocking S4/S6
+     * double-fire while keeping UI/KV mode = ALWAYS). Preserves SHTO_ST_DEINIT if deinit occurred. */
+    uint32_t done_st = (claimed_st == SHTO_ST_ARMED_ALWAYS) ? SHTO_ST_DONE_ALWAYS : SHTO_ST_OFF;
+    (void)__sync_bool_compare_and_swap(&s_state, running_st, done_st);
 }
 
 /* M1 + M3 + M5 fix:
@@ -935,7 +973,8 @@ static poff_save_fn __attribute__((noinline))
 hook_poff_prepare(volatile poff_save_fn *next_slot) {
     __sync_add_and_fetch(&s_active_cb, 1u);
     __asm__ volatile("dmb sy" ::: "memory");
-    if (s_state == SHTO_ST_ARMED)
+    uint32_t st = s_state;
+    if (st == SHTO_ST_ARMED_ONCE || st == SHTO_ST_ARMED_ALWAYS)
         shto_run_power_off_close();
     __asm__ volatile("dmb sy" ::: "memory");
     poff_save_fn next = *next_slot;
@@ -1034,34 +1073,61 @@ static void shto_on_deinit(void) {
 
 static int32_t shto_get_mode(void *ctx) {
     (void)ctx;
-    return (s_state == SHTO_ST_ARMED) ? SHTO_MODE_ONCE : SHTO_MODE_OFF;
+    uint32_t st = s_state;
+    if (st == SHTO_ST_ARMED_ALWAYS || st == SHTO_ST_RUNNING_ALWAYS || st == SHTO_ST_DONE_ALWAYS)
+        return SHTO_MODE_ALWAYS;
+    if (st == SHTO_ST_ARMED_ONCE || st == SHTO_ST_RUNNING_ONCE)
+        return SHTO_MODE_ONCE;
+    return SHTO_MODE_OFF;
 }
 
 static void shto_set_mode(void *ctx, int32_t v) {
     (void)ctx;
-    int ui_open = (s_ui && s_ui->is_open()) ? 1 : 0;
+    __asm__ volatile("dmb sy" ::: "memory");
+    int cfg_ready = (s_config_ready != 0u) ? 1 : 0;
+    int ui_open   = (s_ui && s_ui->is_open()) ? 1 : 0;
 
     if (v < SHTO_MODE_OFF || v >= (int32_t)SHTO_MODE_COUNT)
         v = SHTO_MODE_OFF;
 
-    /* Never allow non-UI / boot callers to arm one-shot mode */
-    if (!ui_open)
+    if (!cfg_ready) {
+        /* Boot / hot-load KV replay: ONLY persistent ALWAYS mode may arm automatically;
+         * never re-arm one-shot ONCE from stale KV! */
+        if (v != SHTO_MODE_ALWAYS)
+            v = SHTO_MODE_OFF;
+    } else if (!ui_open) {
+        /* Never allow non-UI callers after boot to arm shutter close */
         v = SHTO_MODE_OFF;
-
-    int changed = 0;
-    if (v == SHTO_MODE_ONCE) {
-        changed = __sync_bool_compare_and_swap(&s_state, SHTO_ST_OFF, SHTO_ST_ARMED) ? 1 : 0;
-    } else {
-        changed = __sync_bool_compare_and_swap(&s_state, SHTO_ST_ARMED, SHTO_ST_OFF) ? 1 : 0;
     }
 
-    if (s_ui && ui_open) {
+    uint32_t target_st = SHTO_ST_OFF;
+    if (v == SHTO_MODE_ONCE)
+        target_st = SHTO_ST_ARMED_ONCE;
+    else if (v == SHTO_MODE_ALWAYS)
+        target_st = SHTO_ST_ARMED_ALWAYS;
+
+    int changed = 0;
+    for (uint32_t tries = 0u; tries < SHTO_CAS_MAX_RETRIES; ++tries) {
+        uint32_t cur = s_state;
+        if (cur == SHTO_ST_RUNNING_ONCE || cur == SHTO_ST_RUNNING_ALWAYS || cur == SHTO_ST_DEINIT)
+            break;
+        if (cur == target_st)
+            break;
+        if (__sync_bool_compare_and_swap(&s_state, cur, target_st)) {
+            changed = 1;
+            break;
+        }
+    }
+
+    if (s_ui && cfg_ready && ui_open) {
         s_ui->invalidate();
         if (changed) {
             if (v == SHTO_MODE_OFF)
                 s_ui->toast("关机快门帘：已关闭", 1200u);
-            else
+            else if (v == SHTO_MODE_ONCE)
                 s_ui->toast("待命：仅下一次关机闭合快门帘", 1500u);
+            else
+                s_ui->toast("已启用：每次关机闭合快门帘", 1500u);
         }
     }
 }
@@ -1071,7 +1137,10 @@ static void shto_fmt_armed_state(void *ctx, char *buf, uint32_t max_len) {
     uint32_t pos = 0u;
     if (max_len < 4u) return;
     buf[0] = '\0';
-    if (s_state == SHTO_ST_ARMED)
+    uint32_t st = s_state;
+    if (st == SHTO_ST_ARMED_ALWAYS || st == SHTO_ST_RUNNING_ALWAYS || st == SHTO_ST_DONE_ALWAYS)
+        s5_str_append(buf, &pos, max_len, "常驻待命 (每次关机)");
+    else if (st == SHTO_ST_ARMED_ONCE || st == SHTO_ST_RUNNING_ONCE)
         s5_str_append(buf, &pos, max_len, "待命 (仅下一次关机)");
     else
         s5_str_append(buf, &pos, max_len, "未启用 (常开)");
@@ -1136,8 +1205,9 @@ static int shto_on_register(const S5PluginCtx *ctx) {
     s_hk_poff_s6   = S5_HOOK_INVALID_ID;
     s_next_poff_s4 = 0;
     s_next_poff_s6 = 0;
-    s_state        = SHTO_ST_OFF;
+    s_state        = SHTO_ST_ARMED_ALWAYS;
     s_active_cb    = 0u;
+    s_config_ready = 0u;
 
     uint8_t *dp = (uint8_t *)&g_shto_diag;
     for (uint32_t i = 0u; i < sizeof(g_shto_diag); ++i) dp[i] = 0u;
@@ -1153,7 +1223,7 @@ static int shto_on_register(const S5PluginCtx *ctx) {
             .plugin_fourcc = FOURCC_SHTO,
             .item_id       = 1u,
             .kind          = S5_UI_ENUM,
-            .flags         = S5_UI_FLAG_HIGHLIGHT_ON,
+            .flags         = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
             .label         = "关机关闭快门帘",
             .enum_labels   = SHTO_MODE_LABELS,
             .enum_count    = SHTO_MODE_COUNT,
@@ -1199,8 +1269,15 @@ static int shto_on_register(const S5PluginCtx *ctx) {
     }
 
     s_sys->trace_push('C');
-    s_sys->log_str("[shutoff] Power-off shutter curtain close plugin ready (1-option, zero SD I/O)\n");
+    s_sys->log_str("[shutoff] Power-off shutter curtain close plugin ready (Off/Once/Always)\n");
     return 0;
+}
+
+static void shto_on_config_ready(const S5PluginCtx *ctx) {
+    (void)ctx;
+    __asm__ volatile("dmb sy" ::: "memory");
+    s_config_ready = 1u;
+    __asm__ volatile("dmb sy" ::: "memory");
 }
 
 static void shto_deinit_v3(const S5PluginCtx *ctx, s5_deinit_reason_t reason) {
@@ -1214,7 +1291,7 @@ static const S5PluginDesc g_shto_desc = {
     .name            = "shutoff",
     .flags           = S5_PLG_FLAG_NONE,
     .on_register     = shto_on_register,
-    .on_config_ready = 0,
+    .on_config_ready = shto_on_config_ready,
     .on_deinit       = shto_deinit_v3,
 };
 
