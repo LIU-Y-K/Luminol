@@ -1,29 +1,23 @@
 #!/usr/bin/env python3
 """
-Panasonic LUMIX DC-S5 (MC801 V2.90) hzoom.s5p v2.1 (Ex.Tele 6-BL + 3对JPEG描述符 + 4路焦距 + 按下切换自定义快捷键)
-真实 Cortex-A7 QEMU 端到端全链路仿真验证脚本（12 大场景）
+Panasonic LUMIX DC-S5 (MC801 V2.90) hzoom.s5p v2.5 (ABI v3 S5P3 · 8-BL 0-Inline)
+真实 Cortex-A7 QEMU 端到端全链路仿真验证脚本（14 大场景）
 
 验证基于真实官方 V2.90 固件解包镜像（03_program.bin + 05_postboot1.bin + 07_postboot3.bin）
 与真实 ARMv7 Thumb-2 编译产物（S5_DK.BIN + lut17.s5p + hzoom.s5p），完整覆盖：
-  1. 与 lut17.s5p 双插件共存加载、trace='Z'、开机默认关闭（0/6 变焦 Hook，100% 原厂字节）
-  2. Luminol 大菜单 UI 切换至 Hybrid / Crop，验证 6/6 Ex.Tele+JPEG BL 即时激活、0 Inline Hook
-  3. 真实固件 ISP 第二框管线 0x0653D6E0 -> 0x0653D744 (BL ExZoom) -> 0x0653D048 @ 1.50x（无 ratio²）
+  1. S5P3 ABI v3 头校验 + 与 lut17.s5p 共存加载、trace='Z'、开机默认关闭（0/8 变焦 Hook）
+  2. Luminol 大菜单 UI 切换至 Hybrid / Crop，验证 8/8 BL 即时激活、0 Inline Hook
+  2B. 07_postboot3.bin S5_PB3_LOAD_MAGIC 未就绪门控与延迟加载自愈
+  2C. 03_program.bin 原厂指令指纹失配 Fail-Closed 拒绝（0/8 Hook 写入）
+  3. 真实固件 ISP 第二框管线 0x0653D6E0 -> 0x0653D744（取景放行 / 拍照 caller-LR 屏蔽，0 r²）
   4. 全部 4 处 Ex.Tele BL 站点实测：LV 0x065C14B8 (Q16)、Box2 0x0653D744、Shared 0x06530488、AF 0x06525B0A
-  5. 真实固件双 JPEG 描述符调用点 0x067425A6 & 0x06743044 -> BL 0x067422B2 实测（模拟常规 L 24MP 6000x4000）：
-       - 严格校验 out_desc 三对宽高 (+0x00/+0x02、+0x04/+0x06、+0x08/+0x0A) 与 +0x10 (ratio_q10) 同步更新！
-       - 1.50x -> 3984x2656、2.00x -> 2976x1984、3.00x -> 1968x1312
-     并验证「仅倍率(原尺寸)」模式保持 6000x4000 + out_desc+0x10=q10，以及 S 档 / 高分辨率保护
-  6. S5M2 Hybrid 混合变焦 1.00x..3.00x 全行程扫描（实机 24-105mm + 20-60mm）：
-       - 验证实机主路径 *(0x08E21ED8 + 0x04) + 0x0E 在 0x090C5D30+0x4EE == 0 时精准读出实时焦距
-       - 验证 Path 3 回退路径 + 定焦/无镜头/超范围/反向边界保护
+  5. 双 JPEG 描述符 0x067425A6 & 0x06743044 三对宽高同步 + 真实 PB3 EXIF 0xA405 35mm 等效焦距写入
+  6. S5M2 Hybrid 混合变焦 1.00x..3.00x 全行程扫描（实机 24-105mm Path1 + 20-60mm Path3 + 边界保护）
   7. 录像期间（0x0B3939D8=1）倍率锁定与停录恢复
   8. 960x640 OpenVG 单页 7 项中文菜单渲染（0 GPU 泄漏，含实时焦距遥测行）
-  8B. 按下切换调倍态（s_dial_armed）+ 自定义快捷键重绑防冲突验证：
-       - 未按快捷键时后拨轮 100% 透传；单按默认 Fn2 (b0=0x100000) 松手进入调倍态，单手拧后拨轮无级调倍；
-         录像期间锁定；再按 Fn2 退出调倍态恢复透传；
-       - 通过菜单 Row 2 改绑为 Fn1/删除返回 (b0=0x80) 后，Fn2 失效而 Fn1 生效，且支持 Hybrid 模式单手调上限！
-  9. DevLink 热卸载（s5_plugin_unload -> hzoom_deinit）100% 逐字节还原与卸载后原厂调用
- 10. 关机休眠（0x0644F9BE dram_sleep）全量自动卸载与 100% 逐字节还原
+  8B. 按下切换调倍态（s_dial_armed）+ 自定义快捷键重绑 + MENU/SET 一键秒回 1.00x
+  9. ABI v3 DevLink 热卸载（S5_DEINIT_UNLOAD -> S5_PLG_UNLOADED + Arena 清零 + 8/8 还原）+ 热重载
+ 10. 关机休眠（0x0644F9BE dram_sleep -> S5_DEINIT_POWER_OFF）全量无睡眠自动还原
  11. 6 插件全家桶同场极限共存 (lut17+v_patch+wfm+cinhud+dualiso+hzoom) + 关机全量还原
 """
 
@@ -47,9 +41,12 @@ import verify_qemu as vq  # noqa: E402
 
 PROG_BASE       = 0x06280000
 PB3_BASE        = 0x07707000
+PB3_LOAD_MAGIC  = 0x44414F4C
 RET_TRAP        = 0x0A003F00
 SCRATCH         = 0x0A140000
 VA_POWER_OFF    = 0x0644F9BE
+VA_HEARTBEAT    = 0x06475E62
+ADDR_SYSTIM_MS  = 0x08AB6394
 
 VA_LENS_INFO      = 0x090C5D30
 OFF_FOCAL_ALT_PTR = 0x4E4
@@ -63,8 +60,11 @@ VA_REC_STATE      = 0x0B3939D8
 
 VA_CALC_EXZOOM  = 0x065C8DB4
 VA_JPEG_DESC_FN = 0x067422B2
+VA_EXTELE_BOX2  = 0x0653D6E0
 
-# v2.4 全部 8 处 32-bit Thumb-2 BL Hook 位点（6 处 03_program + 2 处 07_postboot3 EXIF，0 Inline Hook！）
+S5_PLG_UNLOADED = 7
+
+# 全部 8 处 32-bit Thumb-2 BL Hook 位点（6 处 03_program + 2 处 07_postboot3 EXIF，0 Inline Hook！）
 HOOK_SITES = (
     (0x065C14B8, 4, "EXTELE_BL_LV_RATIO"),
     (0x0653D744, 4, "EXTELE_BL_STILL_BOX2"),
@@ -115,7 +115,7 @@ def assert_all_hooks_stock(g: vq.GDB, prog_bytes: bytes, label: str, pb3_bytes: 
             assert cur == exp, f"[{label}] {name} @ 0x{va:08X} 未还原为原厂: cur={cur.hex()} exp={exp.hex()}"
 
 
-def assert_all_6_bl_active(g: vq.GDB, prog_bytes: bytes, label: str, pb3_bytes: bytes | None = None) -> None:
+def assert_all_bl_active(g: vq.GDB, prog_bytes: bytes, label: str, pb3_bytes: bytes | None = None) -> None:
     assert_untouched_prologues(g, prog_bytes, label)
     for va, length, name in HOOK_SITES:
         cur = g.rmem(va, length)
@@ -138,22 +138,16 @@ def run_pb3_exif_tag_07804c96(g: vq.GDB, h: dict, tag_id: int, orig_u16: int) ->
     meta_data = SCRATCH + 0x1500
     entry_va = SCRATCH + 0x1600
 
-    # ctx: [0]=0, [4]=buf_va, [8]=0x4949 ('II' little-endian)
     g.wmem(ctx_va, struct.pack("<III", 0, buf_va, 0x4949))
     g.wmem(buf_va, b"\x00" * 32)
-    # meta_wrap: [0]=meta_sub, [20]=16 (data_off)
     g.wmem(meta_wrap, struct.pack("<6I", meta_sub, 0, 0, 0, 0, 16))
-    # meta_sub + 0x8C = meta_data
     sub_blob = bytearray(0xA0)
     struct.pack_into("<I", sub_blob, 0x8C, meta_data)
     g.wmem(meta_sub, bytes(sub_blob))
-    # meta_data + 168 = orig_u16
     md_blob = bytearray(0xC0)
     struct.pack_into("<H", md_blob, 168, orig_u16 & 0xFFFF)
     g.wmem(meta_data, bytes(md_blob))
-    # tag entry: tag_id (u16), type=3 SHORT (u16), count=1 (u32)
     g.wmem(entry_va, struct.pack("<HHI", tag_id & 0xFFFF, 3, 1))
-    # 5th arg def=168 at [sp, #0]
     g.wmem(sp, struct.pack("<I", 168))
 
     pc, _ = vq.run_thumb(
@@ -161,7 +155,6 @@ def run_pb3_exif_tag_07804c96(g: vq.GDB, h: dict, tag_id: int, orig_u16: int) ->
         r0=ctx_va, r1=0, r2=meta_wrap, r3=entry_va, lr=RET_TRAP,
     )
     assert (pc & ~1) == (RET_TRAP & ~1), f"0x07804C96 未返回 RET_TRAP, pc=0x{pc:08X}"
-    # 12-byte IFD entry at buf_va: tag(u16), type(u16), count(u32), val(u16)
     got_tag, got_type, got_cnt, got_val = struct.unpack("<HHIH", g.rmem(buf_va, 10))
     assert got_tag == tag_id and got_type == 3 and got_cnt == 1, (
         f"IFD 头异常: tag=0x{got_tag:X} type={got_type} cnt={got_cnt}"
@@ -170,13 +163,6 @@ def run_pb3_exif_tag_07804c96(g: vq.GDB, h: dict, tag_id: int, orig_u16: int) ->
 
 
 def set_lens_state(g: vq.GDB, f_x10: int, f_min: int, f_max: int, use_live_path: bool = True) -> None:
-    """
-    默认精准复现 DC-S5 实机取景内存状态：
-      - 0x090C5D30 + 0xA80/0xA82 存放 f_max / f_min
-      - 0x090C5D30 + 0x4EE = 0 (实机普通取景时该字段为 0!)
-      - *(0x08E21ED8 + 0x04) -> VA_LIVE_LENS_OBJ (+0x0A=fmin, +0x0C=fmax, +0x0E=f_x10)
-    当 use_live_path=False 时，测试 Path 3 回退 (0x090C5D30 + 0x4EE)。
-    """
     g.wmem(VA_LENS_INFO + OFF_FOCAL_MAX, struct.pack("<H", f_max & 0xFFFF))
     g.wmem(VA_LENS_INFO + OFF_FOCAL_MIN, struct.pack("<H", f_min & 0xFFFF))
     g.wmem(VA_LENS_INFO + OFF_FOCAL_ALT_PTR, struct.pack("<I", 0))
@@ -216,12 +202,6 @@ def expected_0653d048_rect(w: int, h: int, q10: int) -> tuple[int, int, int, int
 def run_isp_crop_0653d6e0_core(
     g: vq.GDB, h: dict, w: int = 6000, h_px: int = 4000, caller_lr: int = 0x065C243F
 ) -> tuple[int, int, int, int]:
-    """
-    执行真实固件 0x0653D714..0x0653D77E (DZoom=1.0x * ExZoom@0x0653D744 -> 0x0653D048)。
-    v2.3 通过 saved lr (sp+0x44 = arg+24) 精确分流：
-      - caller_lr = 0x065C243F (LiveView) -> 返回 eff_q10 (取景实时放大)
-      - caller_lr = 0x067991D1 / 0x067992B3 (Still Capture) -> 透传 1024 (杜绝 r² 双重裁切!)
-    """
     sp = SCRATCH + 0x2000
     ctx_va = SCRATCH + 0x100
     out_va = SCRATCH + 0x200
@@ -244,7 +224,6 @@ def run_isp_crop_0653d6e0_core(
 
 
 def run_q16_total_065c14b0(g: vq.GDB, h: dict) -> tuple[int, int]:
-    """执行真实固件 0x065C14B0..0x065C14E8 (0x065C14B8 ExZoom -> [r4+#0x20C] & Q16 [r4+#0x114])。"""
     sp = SCRATCH + 0x4000
     out_va = SCRATCH + 0x400
     g.wmem(VA_ZOOM_INFO, b"\x00" * 0x30)
@@ -285,12 +264,6 @@ def run_jpeg_desc_bl(
     orig_h: int,
     stock_q10: int = 1024,
 ) -> tuple[int, int, int, int, int, int, int]:
-    """
-    通过真实 BL (0x067425A6 或 0x06743044) 调用 hzoom JPEG 描述符钩子，精确模拟原厂
-    0x067422B2 + 0x06741B64 写出 20 B out_desc (三对宽高 + arg1 + ratio_q10)，然后执行
-    hzoom post-processing，返回全部 7 个关键字段：
-      (enc_w0, enc_h2, crop_w4, crop_h6, virt_w8, virt_hA, ratio_q10)。
-    """
     sp = SCRATCH + 0x6000
     desc_va = SCRATCH + 0x800
     g.wmem(desc_va, b"\x00" * 0x20)
@@ -300,12 +273,11 @@ def run_jpeg_desc_bl(
 
     def hle_067422b2(gdb: vq.GDB) -> None:
         r1 = gdb.rreg(1)
-        r2 = gdb.rreg(2)  # eff_q10 passed by hzoom
+        r2 = gdb.rreg(2)
         cur_sp = gdb.rreg(13)
         out_p = struct.unpack("<I", gdb.rmem(cur_sp, 4))[0]
         sc_w = ((orig_w * r2) >> 10) & 0xFFFF
         sc_h = ((orig_h * r2) >> 10) & 0xFFFF
-        # 严格还原 0x067422D6 (+0x00/+0x02 = orig_w/orig_h) + 0x067422CC (+0x04/+0x06) + 0x067448AA (+0x08/+0x0A)
         blob = struct.pack("<HHHHHHII", orig_w, orig_h, orig_w, orig_h, sc_w, sc_h, r1, r2)
         gdb.wmem(out_p, blob)
         gdb.wreg(15, gdb.rreg(14) & ~1)
@@ -343,10 +315,10 @@ def send_tap(g: vq.GDB, h: dict, b0: int) -> None:
 
 def inject_live_pkt(g: vq.GDB, h: dict, b0_trig: int = 0, b1_trig: int = 0) -> int:
     pkt = bytearray(0x58)
-    struct.pack_into("<I", pkt, 0x00, b0_trig)  # b0_held
-    struct.pack_into("<I", pkt, 0x04, b0_trig)  # b0_trig
-    struct.pack_into("<I", pkt, 0x10, b1_trig)  # b1_held
-    struct.pack_into("<I", pkt, 0x14, b1_trig)  # b1_trig
+    struct.pack_into("<I", pkt, 0x00, b0_trig)
+    struct.pack_into("<I", pkt, 0x04, b0_trig)
+    struct.pack_into("<I", pkt, 0x10, b1_trig)
+    struct.pack_into("<I", pkt, 0x14, b1_trig)
     g.wmem(0x0A002FF0 + 0x48, bytes(pkt))
     _, rv = vq.run_thumb(g, 0x06642F5C, 0x0A002FF0, {0x06642F60}, h)
     return rv
@@ -354,7 +326,7 @@ def inject_live_pkt(g: vq.GDB, h: dict, b0_trig: int = 0, b1_trig: int = 0) -> i
 
 def main() -> None:
     ap = vq.add_common_qemu_args(
-        argparse.ArgumentParser(description="DC-S5 V2.90 hzoom.s5p v2.1 真实 Cortex-A7 QEMU 端到端验证")
+        argparse.ArgumentParser(description="DC-S5 V2.90 hzoom.s5p v2.5 (ABI v3) 真实 Cortex-A7 QEMU 端到端验证")
     )
     args = ap.parse_args()
     t0 = time.perf_counter()
@@ -367,12 +339,18 @@ def main() -> None:
     assert hzoom_bin.is_file(), f"未找到 {hzoom_bin}"
     assert lut17_bin.is_file(), f"未找到 {lut17_bin}"
 
+    hzoom_bytes = hzoom_bin.read_bytes()
+    magic, abi_maj = struct.unpack_from("<4sI", hzoom_bytes, 0)
+    assert magic == b"S5P3" and abi_maj == 3, f"hzoom.s5p 非 ABI v3 S5P3: {magic!r} abi={abi_maj}"
+
     mod_man = json.loads(args.mod_manifest.read_text(encoding="utf-8"))
     exp = mod_man["exported_symbols"]
     ledger_addr = int(exp["g_plugin_ledger"], 16)
+    ui_state_addr = int(exp["g_ui_state"], 16)
     unload_fn = int(exp["s5_plugin_unload"], 16) | 1
+    hot_load_fn = int(exp["s5_plugin_hot_load"], 16) | 1
 
-    with tempfile.TemporaryDirectory(prefix="s5-hzoom21-qemu-") as td:
+    with tempfile.TemporaryDirectory(prefix="s5-hzoom-v3-qemu-") as td:
         td_path = Path(td)
         unpack_dir = td_path / "unpacked"
         subprocess.run([
@@ -393,12 +371,12 @@ def main() -> None:
         ]
 
         # ==================================================================
-        # Run A: 全链路实测（共存 -> 6 BL -> 双JPEG 3对宽高 -> 4路焦距 -> 按下切换+自定义键 -> 热卸载）
+        # Run A: 全链路实测（ABI v3 + 共存 + 8 BL + EXIF 0xA405 + 4路焦距 + 热卸载/重载）
         # ==================================================================
         sd_a = {
             "A:\\S5_DK.BIN":       mod_bin.read_bytes(),
             "A:\\MODS\\LIST.TXT":  b"hzoom.s5p\nlut17.s5p\n",
-            "A:\\MODS\\hzoom.s5p": hzoom_bin.read_bytes(),
+            "A:\\MODS\\hzoom.s5p": hzoom_bytes,
             "A:\\MODS\\lut17.s5p": lut17_bin.read_bytes(),
         }
         with vq.QemuBox(qemu_bin, "3G", loads, td_path / "run_hzoom_e2e") as qb:
@@ -413,33 +391,33 @@ def main() -> None:
             for a in list(h) + [0x064759CA, 0x06642F60, 0x0685942E]:
                 g.bp(a)
 
-            # 模拟用户实机 24-105mm @ 50mm (0x090C5D30+0x4EE=0, 实时焦距走 0x08E21ED8+0x04!)
             set_lens_state(g, 500, 24, 105, use_live_path=True)
             set_rec_state(g, 0)
 
-            # Test 1: 共存加载 & 开机默认 OFF = 0/6 变焦 Hook
+            # Test 1: ABI v3 S5P3 共存加载 & 开机默认 OFF = 0/8 变焦 Hook & cfg_dirty==0
             g.wmem(0x0A003000, struct.pack("<II", 3, 1))
             vq.run_thumb(g, 0x064759C6, 0x0A002FF0, {0x064759CA}, h, r0=0x0A003000)
             led = vq.read_ledger(g, ledger_addr)
             assert led["loaded_count"] == 2 and "Z" in led["trace"], f"加载异常: {led}"
             rec_hz = next(r for r in led["records"] if r["name"] == "hzoom.s5p")
+            plg_base = rec_hz["load_base"]
             arena_sz = rec_hz["payload_size"] + rec_hz["bss_size"]
-            assert arena_sz < 8192, f"arena 过大: {arena_sz}"
+            assert arena_sz < 10240, f"arena 过大: {arena_sz}"
             assert_all_hooks_stock(g, prog_bytes, "Boot Default OFF", pb3_bytes)
-            print(f"[PASS] Test 1 (Coexistence & Boot OFF): loaded=2, trace='{led['trace']}', arena={arena_sz} B, 0/8 hooks")
+            ui_st = vq.read_ui_state(g, ui_state_addr)
+            assert ui_st.get("cfg_dirty", 0) == 0, f"启动 KV 回放误置 cfg_dirty: {ui_st}"
+            print(f"[PASS] Test 1 (ABI v3 S5P3 Boot OFF): loaded=2, trace='{led['trace']}', arena={arena_sz} B, 0/8 hooks, dirty=0")
 
             # Test 2: 打开大菜单切至 HYBRID / CROP，验证 8/8 BL 激活且 0 Inline Hook
             vq.run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
             press_key(g, h, 0)
             send_tap(g, h, K_CENTER)  # Row 0: OFF(0) -> HYBRID(1)
-            assert_all_6_bl_active(g, prog_bytes, "UI HYBRID", pb3_bytes)
+            assert_all_bl_active(g, prog_bytes, "UI HYBRID", pb3_bytes)
             send_tap(g, h, K_CENTER)  # Row 0: HYBRID(1) -> CROP(2), default 150%
-            assert_all_6_bl_active(g, prog_bytes, "UI CROP", pb3_bytes)
+            assert_all_bl_active(g, prog_bytes, "UI CROP", pb3_bytes)
             print("[PASS] Test 2 (8-BL Ex.Tele + Twin JPEG + PB3 EXIF Activation, 0 Inline): 8/8 BL active!")
 
-            # Test 3: 真实固件 0x0653D6E0 -> 0x0653D744 -> 0x0653D048 @ 1.50x (v2.3 精准分流验证!)
-            #   - LiveView 调用者 (lr=0x065C243F): 正常裁切为 4000x2668 (1.50x)
-            #   - Still 拍照调用者 (lr=0x067991D1 / 0x067992B3): 透传原厂 6000x4000 (1.00x)，彻底杜绝 r²!
+            # Test 3: 真实固件 0x0653D6E0 -> 0x0653D744 -> 0x0653D048 @ 1.50x (Caller-LR 精准分流!)
             rect_lv = run_isp_crop_0653d6e0_core(g, h, 6000, 4000, caller_lr=0x065C243F)
             exp_150 = expected_0653d048_rect(6000, 4000, 1536)
             assert rect_lv == exp_150, f"LiveView 0x0653D744 裁切不符: got={rect_lv}, exp={exp_150}"
@@ -448,7 +426,7 @@ def main() -> None:
             assert rect_st1 == (0, 0, 6000, 4000) and rect_st2 == (0, 0, 6000, 4000), (
                 f"Still Capture 未屏蔽 r²! st1={rect_st1}, st2={rect_st2}"
             )
-            print(f"[PASS] Test 3 (v2.3 0x0653D744 Caller-LR Filter): LV={rect_lv} (1.50x), Still1/2={rect_st1} (1.00x, 0 r²!)")
+            print(f"[PASS] Test 3 (0x0653D744 Caller-LR Filter): LV={rect_lv} (1.50x), Still1/2={rect_st1} (1.00x, 0 r²!)")
 
             # Test 4: 全部 4 处 Ex.Tele BL 站点 (LV Q16 / Box2 / Shared / AF)
             ex_q10, tot_q16 = run_q16_total_065c14b0(g, h)
@@ -458,62 +436,49 @@ def main() -> None:
             assert shared_q10 == 1536 and af_q10 == 1536, f"Shared/AF 返回异常: shared={shared_q10}, af={af_q10}"
             print(f"[PASS] Test 4 (All 4 Ex.Tele BL Sites): LV=1536(Q16=0x{tot_q16:X}), Shared={shared_q10}, AF={af_q10}")
 
-            # Test 5: 双 JPEG 描述符 0x067425A6 & 0x06743044 三对宽高 + 真实 PB3 EXIF 0xA405 35mm等效焦距验证!
-            set_lens_state(g, 240, 24, 105, use_live_path=True)  # 24.0mm
-            send_tap(g, h, K_DOWN)  # Row 1: 倍率(中键/拨轮) = 150%
+            # Test 5: 双 JPEG 描述符 0x067425A6 & 0x06743044 三对宽高 + 真实 PB3 EXIF 0xA405 35mm 等效焦距
+            set_lens_state(g, 240, 24, 105, use_live_path=True)
+            send_tap(g, h, K_DOWN)  # Row 1: 倍率 = 150%
             for bl_va in (0x067425A6, 0x06743044):
                 w0, h2, w4, h6, w8, hA, rq = run_jpeg_desc_bl(g, h, bl_va, 6000, 4000, 1024)
-                assert (w0, h2, w4, h6, rq) == (3984, 2656, 3984, 2656, 1536) and w8 <= 6000 and hA <= 4000, (
-                    f"1.50x JPEG @0x{bl_va:08X} 异常: {(w0, h2, w4, h6, w8, hA, rq)}"
-                )
-            # EXIF 0xA405 @ 24mm * 1.50x = 36mm；其他标签 (0x9207=5) 必须原样透传！
+                assert (w0, h2, w4, h6, rq) == (3984, 2656, 3984, 2656, 1536) and w8 <= 6000 and hA <= 4000
             assert run_pb3_exif_tag_07804c96(g, h, 0xA405, 24) == 36, "1.50x EXIF 0xA405 应为 36mm!"
             assert run_pb3_exif_tag_07804c96(g, h, 0x9207, 5) == 5, "非 0xA405 EXIF 标签被误改!"
-            # 调到 2.00x (150 -> 175 -> 200)
             for _ in range(2):
-                send_tap(g, h, K_CENTER)
+                send_tap(g, h, K_CENTER)  # 150 -> 200
             for bl_va in (0x067425A6, 0x06743044):
                 w0, h2, w4, h6, w8, hA, rq = run_jpeg_desc_bl(g, h, bl_va, 6000, 4000, 1024)
-                assert (w0, h2, w4, h6, rq) == (2976, 1984, 2976, 1984, 2048) and w8 <= 6000 and hA <= 4000, (
-                    f"2.00x JPEG @0x{bl_va:08X} 异常: {(w0, h2, w4, h6, w8, hA, rq)}"
-                )
+                assert (w0, h2, w4, h6, rq) == (2976, 1984, 2976, 1984, 2048) and w8 <= 6000 and hA <= 4000
             assert run_pb3_exif_tag_07804c96(g, h, 0xA405, 24) == 48, "2.00x EXIF 0xA405 应为 48mm!"
-            # 调到 3.00x (200 -> 225 -> 250 -> 275 -> 300)
             for _ in range(4):
-                send_tap(g, h, K_CENTER)
+                send_tap(g, h, K_CENTER)  # 200 -> 300
             for bl_va in (0x067425A6, 0x06743044):
                 w0, h2, w4, h6, w8, hA, rq = run_jpeg_desc_bl(g, h, bl_va, 6000, 4000, 1024)
-                assert (w0, h2, w4, h6, rq) == (1968, 1312, 1968, 1312, 3072) and w8 <= 6000 and hA <= 4000, (
-                    f"3.00x JPEG @0x{bl_va:08X} 异常: {(w0, h2, w4, h6, w8, hA, rq)}"
-                )
+                assert (w0, h2, w4, h6, rq) == (1968, 1312, 1968, 1312, 3072) and w8 <= 6000 and hA <= 4000
             assert run_pb3_exif_tag_07804c96(g, h, 0xA405, 24) == 72, "3.00x EXIF 0xA405 应为 72mm!"
-            # 验证 APS-C 等效保留: 24mm 镜头在 APS-C 下 orig_mm=36, 2.0x/3.0x -> 36*3 = 108mm
             assert run_pb3_exif_tag_07804c96(g, h, 0xA405, 36) == 108, "APS-C EXIF 0xA405 等效缩放异常!"
-            # S 档 / 高分辨率保护
             w0s, h2s, w4s, h6s, _, _, rqs = run_jpeg_desc_bl(g, h, 0x067425A6, 3024, 2016, 1024)
             assert (w0s, h2s, w4s, h6s, rqs) == (3024, 2016, 3024, 2016, 3072), "S 档保护异常"
             w0h, h2h, w4h, h6h, _, _, rqh = run_jpeg_desc_bl(g, h, 0x06743044, 8496, 5664, 1024)
             assert (w0h, h2h, w4h, h6h, rqh) == (8496, 5664, 8496, 5664, 3072), "高分辨率保护异常"
-            # Row 3 (JPEG裁切输出) 切至「仅倍率(原尺寸)」再切回
             send_tap(g, h, K_DOWN)    # Row 2: 调倍切换快捷键
             send_tap(g, h, K_DOWN)    # Row 3: JPEG裁切输出
             send_tap(g, h, K_CENTER)  # 0 (原生裁切) -> 1 (仅倍率)
             w0r, h2r, w4r, h6r, _, _, rqr = run_jpeg_desc_bl(g, h, 0x067425A6, 6000, 4000, 1024)
             assert (w0r, h2r, w4r, h6r, rqr) == (6000, 4000, 6000, 4000, 3072), "仅倍率模式异常"
             send_tap(g, h, K_CENTER)  # 切回 0 (原生裁切)
-            print("[PASS] Test 5 (Twin JPEG Desc 0x067425A6+0x06743044 3-Pair Sync): +0x00/+0x04/+0x08 all synced 1.5x/2.0x/3.0x!")
+            print("[PASS] Test 5 (Twin JPEG Desc 3-Pair Sync + PB3 EXIF 0xA405): 1.5x/2.0x/3.0x & APS-C OK!")
 
-            # 切回 Row 0 -> OFF (验证 6/6 还原) -> HYBRID (当前上限 300% = 3.00x)
+            # 切回 Row 0 -> OFF (验证 8/8 还原) -> HYBRID
             for _ in range(3):
-                send_tap(g, h, K_UP)  # Row 3 -> Row 2 -> Row 1 -> Row 0
+                send_tap(g, h, K_UP)
             send_tap(g, h, K_CENTER)  # CROP(2) -> OFF(0)
-            assert_all_hooks_stock(g, prog_bytes, "UI CROP->OFF")
+            assert_all_hooks_stock(g, prog_bytes, "UI CROP->OFF", pb3_bytes)
             send_tap(g, h, K_CENTER)  # OFF(0) -> HYBRID(1)
-            assert_all_6_bl_active(g, prog_bytes, "UI OFF->HYBRID")
+            assert_all_bl_active(g, prog_bytes, "UI OFF->HYBRID", pb3_bytes)
 
-            # Test 6: S5M2 Hybrid 全行程扫描（含实机 24-105mm Live Path 1 + 20-60mm + Path 3 回退 + 边界保护）
+            # Test 6: S5M2 Hybrid 全行程扫描
             sweep_cases = [
-                # (label, f_x10, fmin, fmax, use_live_path, exp_q10, (ew, eh))
                 ("24-105 @ 24mm wide (Live)",  240, 24, 105, True,  1024, (6000, 4000)),
                 ("24-105 @ 64.5mm mid (Live)", 645, 24, 105, True,  2048, (2976, 1984)),
                 ("24-105 @ 105mm tele (Live)", 1050, 24, 105, True, 3072, (1968, 1312)),
@@ -531,13 +496,11 @@ def main() -> None:
                 got_rect = run_isp_crop_0653d6e0_core(g, h, 6000, 4000)
                 assert got_rect == expected_0653d048_rect(6000, 4000, exp_q10), f"Hybrid [{label}] 第二框不符"
                 w0, h2, w4, h6, _, _, jrq = run_jpeg_desc_bl(g, h, 0x06743044, 6000, 4000, 1024)
-                assert (w0, h2, w4, h6, jrq) == (ew, eh, ew, eh, exp_q10), (
-                    f"Hybrid [{label}] JPEG 尺寸不符: {(w0, h2, w4, h6, jrq)}"
-                )
-            print("[PASS] Test 6 (4-Path Live Focal + 24-105mm Hybrid 1-3x Sweep): Path1(0x08E21ED8+0x04) & Path3 OK!")
+                assert (w0, h2, w4, h6, jrq) == (ew, eh, ew, eh, exp_q10)
+            print("[PASS] Test 6 (4-Path Live Focal + 24-105mm Hybrid 1-3x Sweep): Path1 & Path3 OK!")
 
             # Test 7: 录像期间锁定倍率 (0x0B3939D8 = 1)
-            set_lens_state(g, 645, 24, 105, use_live_path=True)  # 64.5mm -> 2.00x (2048)
+            set_lens_state(g, 645, 24, 105, use_live_path=True)
             assert run_single_bl_site(g, h, 0x06525B0A) == 2048
             set_rec_state(g, 1)
             set_lens_state(g, 1050, 24, 105, use_live_path=True)
@@ -548,25 +511,22 @@ def main() -> None:
             assert run_single_bl_site(g, h, 0x06525B0A) == 1024, "停录后未恢复!"
             print("[PASS] Test 7 (Recording Lock @ 0x0B3939D8): locked at 2048 (2.00x), resumed 1024 on STOP")
 
-            # Test 8: 960x640 OpenVG 单页 7 项中文菜单渲染（含 65mm [24-105] 实时焦距显示 + 0 GPU 泄漏）
+            # Test 8: 960x640 OpenVG 单页 7 项中文菜单渲染（0 GPU 泄漏）
             set_lens_state(g, 645, 24, 105, use_live_path=True)
             vg_pre = _canvas.snapshot_vg_state()
             vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert _canvas.snapshot_vg_state() == vg_pre, "OpenVG GPU 状态泄漏!"
             non_black_px = int(np.sum(np.max(_canvas.fb[:, :, :3], axis=2) > 0.1))
             assert non_black_px > 20000, f"菜单渲染像素过少: {non_black_px}"
-            menu_png = td_path / "hzoom_menu_qemu.png"
-            _canvas.save_png(menu_png)
+            _canvas.save_png(td_path / "hzoom_menu_qemu.png")
             print(f"[PASS] Test 8 (Single-Page 7-Item Chinese OpenVG Menu + Live Telemetry): px={non_black_px}, 0 VG leaks")
 
-            # Test 8B: 按下切换调倍态（s_dial_armed）+ 自定义快捷键重绑防冲突测试！
-            # 切至 CROP 模式（当前 s_target_pct = 300% -> 3072），然后关闭菜单回到纯 LiveView
+            # Test 8B: 按下切换调倍态 + 自定义快捷键重绑 + MENU/SET 一键秒回 1.00x
             send_tap(g, h, K_CENTER)  # Row 0: HYBRID(1) -> CROP(2) (300%)
             assert run_single_bl_site(g, h, 0x06525B0A) == 3072
-            press_key(g, h, K_DELETE)  # 关闭 Luminol 菜单回到 LiveView (rv=1)
-            inject_live_pkt(g, h, 0, 0)  # 释放帧，此时菜单已关闭 (rv=0 透传)
+            press_key(g, h, K_DELETE)  # 关闭菜单回到 LiveView
+            inject_live_pkt(g, h, 0, 0)
 
-            # 设置标准 LiveView 屏幕状态
             g.wmem(0x08A9288C, struct.pack("<H", 0x1001))
             g.wmem(0x08A928B4, struct.pack("<I", 1))
             g.wmem(0x08AA0F96, b"\x01")
@@ -575,80 +535,85 @@ def main() -> None:
             g.wmem(0x08AA1120, struct.pack("<I", 0))
             g.wmem(0x08AA0CA7, b"\x01")
 
-            # 1) 未按快捷键前：后拨轮 100% 透传，倍率不变 (3072)
-            inject_live_pkt(g, h, b0_trig=0, b1_trig=0x04)  # Rear Dial Left
+            inject_live_pkt(g, h, b0_trig=0, b1_trig=0x04)
             assert run_single_bl_site(g, h, 0x06525B0A) == 3072, "未进入调倍态时误拦截了后拨轮!"
 
-            # 2) 单按默认 Fn2 (b0=0x00100000) 后松手 -> 进入调倍态 s_dial_armed=1
             inject_live_pkt(g, h, b0_trig=K_FN2, b1_trig=0)
             inject_live_pkt(g, h, b0_trig=0, b1_trig=0)
 
-            # 3) 无需按住任何键！单手拧后拨轮：左拧 2 次 (300->295->290%)，右拧 1 次 (290->295%)
-            inject_live_pkt(g, h, b0_trig=0, b1_trig=0x04)  # 295% -> (295*1024+50)//100 = 3021
-            assert run_single_bl_site(g, h, 0x06525B0A) == 3021, "单手左拧后拨轮未减倍!"
-            inject_live_pkt(g, h, b0_trig=0, b1_trig=0x04)  # 290% -> 2970
-            assert run_single_bl_site(g, h, 0x06525B0A) == 2970, "单手第二次左拧后拨轮异常!"
-            inject_live_pkt(g, h, b0_trig=0, b1_trig=0x08)  # 295% -> 3021
-            assert run_single_bl_site(g, h, 0x06525B0A) == 3021, "单手右拧后拨轮未加倍!"
+            inject_live_pkt(g, h, b0_trig=0, b1_trig=0x04)
+            assert run_single_bl_site(g, h, 0x06525B0A) == 3021
+            inject_live_pkt(g, h, b0_trig=0, b1_trig=0x04)
+            assert run_single_bl_site(g, h, 0x06525B0A) == 2970
+            inject_live_pkt(g, h, b0_trig=0, b1_trig=0x08)
+            assert run_single_bl_site(g, h, 0x06525B0A) == 3021
 
-            # 4) 录像锁倍状态下，即使在调倍态，拧拨轮也锁定不变
             set_rec_state(g, 1)
             inject_live_pkt(g, h, b0_trig=0, b1_trig=0x04)
-            assert run_single_bl_site(g, h, 0x06525B0A) == 3021, "录像期间调倍未锁定!"
+            assert run_single_bl_site(g, h, 0x06525B0A) == 3021
             set_rec_state(g, 0)
 
-            # 5) 再次单按 Fn2 -> 退出调倍态 s_dial_armed=0，后拨轮恢复透传（倍率锁定在 295%=3021）
             inject_live_pkt(g, h, b0_trig=K_FN2, b1_trig=0)
             inject_live_pkt(g, h, b0_trig=0, b1_trig=0)
             inject_live_pkt(g, h, b0_trig=0, b1_trig=0x04)
-            assert run_single_bl_site(g, h, 0x06525B0A) == 3021, "退出调倍态后仍误截获了后拨轮!"
+            assert run_single_bl_site(g, h, 0x06525B0A) == 3021
 
-            # 6) 通过菜单 Row 2 自定义改绑快捷键：前Fn2 -> Fn1/删除返回 (K_DELETE=0x80)
             vq.run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
             press_key(g, h, 0)
-            send_tap(g, h, K_DOWN)    # Row 1
-            send_tap(g, h, K_DOWN)    # Row 2: 调倍切换快捷键
-            send_tap(g, h, K_CENTER)  # HZ_KEY_FN2 (1) -> HZ_KEY_FN1_DEL (2)
-            press_key(g, h, K_DELETE)  # 关闭菜单回到 LiveView
+            send_tap(g, h, K_DOWN)
+            send_tap(g, h, K_DOWN)
+            send_tap(g, h, K_CENTER)  # Fn2 -> Fn1/DELETE
+            press_key(g, h, K_DELETE)
             inject_live_pkt(g, h, 0, 0)
 
-            # 此时按旧键 Fn2 不应激活调倍态
             inject_live_pkt(g, h, b0_trig=K_FN2, b1_trig=0)
             inject_live_pkt(g, h, b0_trig=0, b1_trig=0)
             inject_live_pkt(g, h, b0_trig=0, b1_trig=0x04)
-            assert run_single_bl_site(g, h, 0x06525B0A) == 3021, "改绑后旧键 Fn2 不应再触发调倍态!"
+            assert run_single_bl_site(g, h, 0x06525B0A) == 3021
 
-            # 7) 测试通道 B：在调倍态下按 MENU/SET (K_CENTER=0x10) 一键秒回 1.00x 并自动退出调倍态！
             inject_live_pkt(g, h, b0_trig=K_DELETE, b1_trig=0)
             inject_live_pkt(g, h, b0_trig=0, b1_trig=0)
             inject_live_pkt(g, h, b0_trig=0, b1_trig=0x04)
-            assert run_single_bl_site(g, h, 0x06525B0A) == 2970, "改绑新键 Fn1/DELETE 后未成功进入调倍态!"
-            inject_live_pkt(g, h, b0_trig=K_CENTER, b1_trig=0)  # 调倍态下按 MENU/SET -> 一键归 1.00x (1024) 并退出调倍态!
+            assert run_single_bl_site(g, h, 0x06525B0A) == 2970
+            inject_live_pkt(g, h, b0_trig=K_CENTER, b1_trig=0)
             inject_live_pkt(g, h, b0_trig=0, b1_trig=0)
-            assert run_single_bl_site(g, h, 0x06525B0A) == 1024, "调倍态按 MENU/SET 一键归 1.00x 未生效!"
-            # 确认已自动退出调倍态：此时拧后拨轮不再改倍
+            assert run_single_bl_site(g, h, 0x06525B0A) == 1024
             inject_live_pkt(g, h, b0_trig=0, b1_trig=0x08)
-            assert run_single_bl_site(g, h, 0x06525B0A) == 1024, "一键归 1.00x 后未自动退出调倍态!"
+            assert run_single_bl_site(g, h, 0x06525B0A) == 1024
             print("[PASS] Test 8B (Toggle + Rebind + SET Instant 1.00x Reset): pass/arm/step/lock/rebind/reset1x 100% OK!")
 
-            # Test 9: DevLink 热卸载 100% 字节还原 (8/8 BL 含 PB3 EXIF)
+            # Test 9: ABI v3 DevLink 热卸载 (S5_DEINIT_UNLOAD + Arena 清零 + 8/8 还原) & 热重载
             name_va = SCRATCH + 0x900
             g.wmem(name_va, b"hzoom.s5p\x00")
             _, rc_un = vq.run_thumb(g, unload_fn, 0x0A002FF0, {RET_TRAP}, h, r0=name_va, lr=RET_TRAP)
             assert rc_un == 0, f"unload 失败: rc={rc_un}"
+            led_u = vq.read_ledger(g, ledger_addr)
+            rec_u = next(r for r in led_u["records"] if r["name"] == "hzoom.s5p")
+            assert rec_u["status"] == S5_PLG_UNLOADED, f"预期 S5_PLG_UNLOADED(7), got={rec_u}"
+            assert g.rmem(plg_base, 128) == b"\x00" * 128, "热卸载后插件 Arena 未清零!"
             assert_all_hooks_stock(g, prog_bytes, "Hot-Unload deinit", pb3_bytes)
             assert run_single_bl_site(g, h, 0x06525B0A) == 1024
-            print("[PASS] Test 9 (DevLink Hot-Unload): rc=0, 8/8 BL sites (incl. PB3 EXIF) 100% stock restored!")
+
+            # 热重载回验证
+            stage_va = 0x071C0000
+            g.wmem(stage_va, hzoom_bytes)
+            _, rc_rl = vq.run_thumb(
+                g, hot_load_fn, 0x0A002FF0, {RET_TRAP}, h,
+                r0=name_va, r1=stage_va, r2=len(hzoom_bytes), r3=0, lr=RET_TRAP,
+            )
+            assert rc_rl == 0, f"hot_load 失败: rc={rc_rl}"
+            assert_all_hooks_stock(g, prog_bytes, "Post Hot-Reload Boot OFF", pb3_bytes)
+            print("[PASS] Test 9 (ABI v3 Hot-Unload + Arena Zero + Hot-Reload): rc=0, 8/8 restored & reloaded OK!")
 
         # ==================================================================
-        # Run B: 关机休眠热重启 (0x0644F9BE dram_sleep) 全量自动还原
+        # Run B: PB3 延迟加载自愈 + 指纹失配 Fail-Closed + 关机休眠 (S5_DEINIT_POWER_OFF)
         # ==================================================================
         sd_b = {
             "A:\\S5_DK.BIN":       mod_bin.read_bytes(),
             "A:\\MODS\\LIST.TXT":  b"hzoom.s5p\n",
-            "A:\\MODS\\hzoom.s5p": hzoom_bin.read_bytes(),
+            "A:\\MODS\\hzoom.s5p": hzoom_bytes,
         }
-        with vq.QemuBox(qemu_bin, "3G", loads, td_path / "run_hzoom_pwroff") as qb:
+        with vq.QemuBox(qemu_bin, "3G", loads, td_path / "run_hzoom_guards") as qb:
             g = qb.gdb
             g.wmem(RET_TRAP, b"\x00\xbf\x00\xbf")
             g.wmem(0x064C3CDE, bytes.fromhex("0120bde8f081"))
@@ -658,20 +623,49 @@ def main() -> None:
             h, _counts, _canvas = vq.make_hle(sd_b, vg)
             for a in list(h) + [0x064759CA, 0x06642F60, 0x0685942E]:
                 g.bp(a)
+
+            # Test 2C: 故意破坏 0x0653D6E0 序言指纹 -> 激活必须 Fail-Closed 拒绝 (0/8 写入!)
+            orig_box2_prolog = g.rmem(VA_EXTELE_BOX2, 4)
+            g.wmem(VA_EXTELE_BOX2, b"\x00\xbf\x00\xbf")
             g.wmem(0x0A003000, struct.pack("<II", 3, 1))
             vq.run_thumb(g, 0x064759C6, 0x0A002FF0, {0x064759CA}, h, r0=0x0A003000)
             vq.run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
             press_key(g, h, 0)
-            send_tap(g, h, K_CENTER)
-            assert_all_6_bl_active(g, prog_bytes, "Before Power-Off")
+            send_tap(g, h, K_CENTER)  # 尝试切至 HYBRID，应因指纹失配拒绝并回退 OFF
+            assert_all_hooks_stock(g, prog_bytes, "Bad Fingerprint Fail-Closed", pb3_bytes)
+            g.wmem(VA_EXTELE_BOX2, orig_box2_prolog)
+            print("[PASS] Test 2C (03_program Runtime Fingerprint Fail-Closed): mismatched prologue rejected with 0/8 hooks")
 
+            # Test 2B: 清空 PB3 魔数 -> 仅挂 6 处 03_program BL，0/2 PB3 写入；恢复魔数+心跳后自愈至 8/8!
+            g.wmem(PB3_BASE, struct.pack("<I", 0))
+            send_tap(g, h, K_CENTER)  # OFF -> HYBRID (此时 03_program 正常，PB3 未加载)
+            assert_all_bl_active(g, prog_bytes, "PB3 Absent 6/6 Active")
+            for va, length, name in PB3_HOOK_SITES:
+                assert g.rmem(va, length) == stock_slice(pb3_bytes, va, length, PB3_BASE), (
+                    f"PB3 未加载时误写了 {name}!"
+                )
+            # 模拟 TID 254 加载完成 PB3，推进 250ms 心跳触发 S5SchedSvc 延迟自愈
+            g.wmem(PB3_BASE, struct.pack("<I", PB3_LOAD_MAGIC))
+            cur_ms = struct.unpack("<I", g.rmem(ADDR_SYSTIM_MS, 4))[0]
+            g.wmem(ADDR_SYSTIM_MS, struct.pack("<I", cur_ms + 300))
+            hb_stop = VA_HEARTBEAT + 4
+            g.wmem(hb_stop, b"\x00\xbf\x00\xbf")
+            g.bp(hb_stop)
+            try:
+                vq.run_thumb(g, VA_HEARTBEAT, 0x0A002FF0, {hb_stop}, h, lr=RET_TRAP)
+            finally:
+                g.unbp(hb_stop)
+            assert_all_bl_active(g, prog_bytes, "PB3 Self-Healed 8/8", pb3_bytes)
+            print("[PASS] Test 2B (PB3 S5_PB3_LOAD_MAGIC Guard + S5SchedSvc Self-Heal): 6/6 -> 8/8 OK!")
+
+            # Test 10: 关机休眠热重启 (0x0644F9BE dram_sleep -> S5_DEINIT_POWER_OFF) 全量 8/8 还原
             g.wmem(VA_POWER_OFF + 4, b"\x00\xbf\x00\xbf")
             g.bp(VA_POWER_OFF + 4)
             vq.run_thumb(g, VA_POWER_OFF, 0x0A002FF0, {VA_POWER_OFF + 4}, h, lr=RET_TRAP)
-            assert_all_hooks_stock(g, prog_bytes, "Warm-Reboot dram_sleep")
+            assert_all_hooks_stock(g, prog_bytes, "Warm-Reboot dram_sleep", pb3_bytes)
             assert g.rmem(VA_POWER_OFF, 4) == stock_power_off
             assert g.rmem(0x070FC000 + 0x0C, 1)[0] == 0
-            print("[PASS] Test 10 (Warm-Reboot 0x0644F9BE dram_sleep): 6/6 BL + power_off + env->loaded=0 restored")
+            print("[PASS] Test 10 (Warm-Reboot 0x0644F9BE dram_sleep): 8/8 BL + power_off + env->loaded=0 restored")
 
         # ==================================================================
         # Run C: 6 插件全家桶极限共存 (lut17+v_patch+wfm+cinhud+dualiso+hzoom)
@@ -697,16 +691,16 @@ def main() -> None:
             vq.run_thumb(g, 0x064759C6, 0x0A002FF0, {0x064759CA}, h, r0=0x0A003000)
             led6 = vq.read_ledger(g, ledger_addr)
             assert led6["loaded_count"] == 6 and "Z" in led6["trace"], f"6 插件加载失败: {led6}"
-            assert_all_hooks_stock(g, prog_bytes, "6-Plugin Boot Default OFF")
+            assert_all_hooks_stock(g, prog_bytes, "6-Plugin Boot Default OFF", pb3_bytes)
 
             g.wmem(VA_POWER_OFF + 4, b"\x00\xbf\x00\xbf")
             g.bp(VA_POWER_OFF + 4)
             vq.run_thumb(g, VA_POWER_OFF, 0x0A002FF0, {VA_POWER_OFF + 4}, h, lr=RET_TRAP)
-            assert_all_hooks_stock(g, prog_bytes, "6-Plugin Power-Off Restore")
+            assert_all_hooks_stock(g, prog_bytes, "6-Plugin Power-Off Restore", pb3_bytes)
             assert g.rmem(VA_POWER_OFF, 4) == stock_power_off
             print(f"[PASS] Test 11 (6-Plugin Full Stack Coexistence): loaded=6, trace='{led6['trace']}', clean restore OK")
 
-    print(f"\n[DONE] ALL 12/12 hzoom.s5p v2.4 REAL CORTEX-A7 QEMU E2E TESTS PASSED in {time.perf_counter() - t0:.2f}s!")
+    print(f"\n[DONE] ALL 14/14 hzoom.s5p v2.5 ABI v3 CORTEX-A7 QEMU E2E TESTS PASSED in {time.perf_counter() - t0:.2f}s!")
 
 
 if __name__ == "__main__":
