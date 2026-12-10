@@ -485,13 +485,14 @@ def main() -> None:
                 gg.wreg(0, 0x12C)
                 gg.wreg(15, gg.rreg(14) & ~1)
             h[VA_CDU_ENC] = cdu_enc_stub
-            for a in list(h) + [0x064759CA, 0x06642F60, 0x0685942E]:
+            for a in list(h) + [0x064759CA, 0x06642F60, 0x0685942E, 0x06475E66]:
                 g.bp(a)
             # Seed verified DC-S5 live camera clock RAM struct (2026-01-19 21:34:00)
             g.wmem(ADDR_LIVE_CLOCK, struct.pack("<HBBBBB", 2026, 1, 19, 21, 34, 0))
-            # Trigger Stage-1 boot via soft key
+            # Trigger Stage-1 boot via soft key + pump 1 heartbeat for deferred lut17 catalog hydrate
             g.wmem(0x0A003000, struct.pack("<II", 3, 1))
             vq.run_thumb(g, 0x064759C6, 0x0A002FF0, {0x064759CA}, h, r0=0x0A003000)
+            vq.run_thumb(g, 0x06475E62, 0x0A002FF0, {0x06475E66}, h)
             led = vq.read_ledger(g, ledger_addr)
             assert led["loaded_count"] == 1 and led["records"][0]["name"] == "lut17.s5p", f"Load failed: {led}"
             # Open Control Panel (focus lands directly on L1 "高精度LUT" -> Right List Row 0!)
@@ -561,7 +562,7 @@ def main() -> None:
                 f"17^3 ({rmse_y_17:.3f}/{rmse_c_17:.3f}) should beat legacy 9^3 6-bit ({rmse_y_9:.3f}/{rmse_c_9:.3f})!"
             )
             print(
-                f"[PASS] QEMU Test 2 (Site B 0x06890D38 17^3 TealOrange 100% + 2x2 Bayer, 1600x720 in {dt_shot:.2f}s): "
+                f"[PASS] QEMU Test 2 (Site B 0x06890D38 17^3 TealOrange 100% + 4x4 Bayer, 1600x720 in {dt_shot:.2f}s): "
                 f"RMSE Y={rmse_y_17:.3f} (vs legacy 9^3 6-bit {rmse_y_9:.3f}, -{100*(1-rmse_y_17/rmse_y_9):.1f}% err), "
                 f"RMSE C={rmse_c_17:.3f} (vs legacy 9^3 6-bit {rmse_c_9:.3f}, -{100*(1-rmse_c_17/rmse_c_9):.1f}% err) | Thumbnail bypass=OK!"
             )
@@ -1479,7 +1480,15 @@ def main() -> None:
                             lines.append(f"{r12} {g12} {b12}\n")
                 return "".join(lines).encode("ascii")
 
-            sd["A:\\LUT\\008.VLT"] = make_vlt33_ordered_bytes(bake_s5l.preset_fuji_nc)
+            vlt33_ordered = make_vlt33_ordered_bytes(bake_s5l.preset_fuji_nc)
+            vlt33_path = td_path / "008.VLT"
+            vlt33_path.write_bytes(vlt33_ordered)
+            host_grid, host_triplets, _ = bake_s5l.load_cube_or_vlt(vlt33_path)
+            assert host_grid == 33 and len(host_triplets) == 33 ** 3, (
+                f"PC baker misread the 33^3 VLT as {host_grid}^3 ({len(host_triplets)} nodes)"
+            )
+
+            sd["A:\\LUT\\008.VLT"] = vlt33_ordered
             key(b1=0x01)  # 9 -> 8 (A:\LUT\008.VLT updated 33^3)
             cache_vlt33 = sd.get("A:\\LUT\\CACHE\\008V.S5L")
             assert cache_vlt33 is not None and len(cache_vlt33) == bake_s5l.S5L33_TOTAL_SIZE, (
@@ -2166,10 +2175,12 @@ def main() -> None:
                              is_est=True, read_back=False)
                     baked_rows = []
                     for base, rows in zip(cpu_vas, initial_rows):
-                        baked = [g.rmem(base + index * high_pitch, high_pitch) for index in (0, 3)]
-                        assert all(row[:high_w] != rows[i, :high_w].tobytes() for i, row in enumerate(baked))
+                        # Pass 1 (est_k=3) bakes rows 0, 3, 6, 9, ... hitting ALL 4 phases mod 4:
+                        #   row 0 -> phase 0, row 9 -> phase 1, row 6 -> phase 2, row 3 -> phase 3!
+                        baked = [g.rmem(base + index * high_pitch, high_pitch) for index in (0, 9, 6, 3)]
+                        assert all(row[:high_w] != rows[ph % 2, :high_w].tobytes() for ph, row in enumerate(baked))
                         assert g.rmem(base + high_pitch, high_pitch) == rows[1].tobytes()
-                        assert g.rmem(base + est_last_row * high_pitch, high_pitch) == baked[est_last_row % 2]
+                        assert g.rmem(base + est_last_row * high_pitch, high_pitch) == baked[est_last_row % 4]
                         assert g.rmem(base + last_other_row * high_pitch, high_pitch) == rows[last_other_row % 2].tobytes()
                         assert g.rmem(base + plane_size, len(guard)) == guard
                         baked_rows.append(baked)
@@ -2182,10 +2193,10 @@ def main() -> None:
                         path = td_path / f"highres-{label}-out.bin"
                         qb.qmp.cmd("pmemsave", {"val": pa, "size": plane_size, "filename": str(path)})
                         data = np.memmap(path, mode="r", dtype=np.uint8, shape=(high_h, high_pitch))
-                        for parity, row in enumerate(baked):
-                            assert row[high_w:] == original[parity, high_w:].tobytes()
-                            assert np.all(data[parity::2] == np.frombuffer(row, dtype=np.uint8)), (
-                                f"{high_w}x{high_h} CH{channel} {label} has missing, double-baked, or out-of-width pixels"
+                        for phase, row in enumerate(baked):
+                            assert row[high_w:] == original[phase % 2, high_w:].tobytes()
+                            assert np.all(data[phase::4] == np.frombuffer(row, dtype=np.uint8)), (
+                                f"{high_w}x{high_h} CH{channel} {label} phase={phase} has missing, double-baked, or out-of-width pixels"
                             )
                         del data
                         assert g.rmem(va + plane_size, len(guard)) == guard
@@ -2196,7 +2207,110 @@ def main() -> None:
                 finally:
                     qb.__exit__(None, None, None)
             print(f"[PASS] QEMU 16 High Resolution {high_w}x{high_h}, pitch {high_pitch}, both memory banks")
-        print("[PASS] QEMU Test 16 (High Resolution JPEG: every physical row baked once, padding intact)")
+        print("[PASS] QEMU Test 16 (High Resolution JPEG: every physical row baked once, 4x4 Bayer phase intact, padding intact)")
+
+        # --- Scenario 17: Issue #102 — 33^3 V-Log 4x4 Anti-Banding + 2D Chroma Bayer + NEON/Scalar Parity ---
+        def vlog_film_preset(r: float, g: float, b: float) -> tuple[float, float, float]:
+            def _v2r(v: float) -> float:
+                lin = (v - 0.125) / 5.6 if v < 0.181 else (10.0 ** ((v - 0.598206) / 0.241514)) - 0.00873
+                lin = max(0.0, lin) * 1.15
+                y = (lin * (2.51 * lin + 0.03)) / (lin * (2.43 * lin + 0.59) + 0.14)
+                return max(0.0, min(1.0, y ** (1.0 / 2.2)))
+            return (_v2r(r), _v2r(g), _v2r(b))
+
+        s5l33_vlog = bake_s5l.bake_s5l_bytes(vlog_film_preset, "VLog33 Film", grid_size=33)
+        # Non-16-aligned width W17=1030 (64*16 + 6 scalar tail pixels!) x H17=512 (HW stride=1152)
+        W17, S17, H17 = 1030, 1152, 512
+        y17_in = bytearray(H17 * S17)
+        c17_in = bytearray(H17 * S17)
+        # Rows 0..15: 96 V-Log gray steps (Y=48..143), each repeated across 8 cols -> 8x16 blocks;
+        #             cols 1024..1029 mirror cols 0..5 to assert 0-LSB NEON vs scalar-tail parity!
+        for r in range(16):
+            off = r * S17
+            for step in range(96):
+                val = 48 + step
+                x0 = step * 8
+                y17_in[off + x0 : off + x0 + 8] = bytes([val]) * 8
+            y17_in[off + 1024 : off + 1030] = y17_in[off : off + 6]
+        # Rows 16..31: constant color patch (Y=96, Cb=-15, Cr=+15) across full row (incl. scalar tail)
+        for r in range(16, 32):
+            off = r * S17
+            y17_in[off : off + W17] = bytes([96]) * W17
+            c17_in[off : off + W17] = bytes([(-15) & 0xFF, 15]) * (W17 // 2)
+
+        sd_17 = {
+            "A:\\S5_DK.BIN": mod_bin.read_bytes(),
+            "A:\\MODS\\LIST.TXT": b"lut17.s5p\n",
+            "A:\\MODS\\lut17.s5p": lut17_bin.read_bytes(),
+            "A:\\LUT\\001.S5L": s5l33_vlog,
+        }
+        qb, g, h, _, _, key = boot_lut17(sd_17)
+        try:
+            key(b0=0)
+            for _ in range(7):
+                key(b0=K_DOWN)  # row 7 (Bayer防断层, default ON; auto-selects Std vs V-Log Strong)
+
+            mode_stats = {}
+            # Test sequence:
+            #   1. Bayer ON + Standard (0x00) -> auto LUT_DITHER_STD (4x4 +-0.625 LSB)
+            #   2. Bayer ON + V-Log    (0x0A) -> auto LUT_DITHER_STRONG (4x4 +-1.50 LSB)
+            #   3. Bayer OFF (K_SET) + V-Log  -> LUT_DITHER_OFF (+4 exact rounding)
+            for m_name, ps_byte, toggle_off in (("std", 0x00, False), ("strong", 0x0A, False), ("off", 0x0A, True)):
+                g.wmem(0x08CC1864, bytes([ps_byte]))
+                if toggle_off:
+                    key(b0=K_SET)  # Bayer ON -> OFF
+                # Reset Pass-2 dedup via thumbnail & reload pristine test frame
+                run_shot(qb, g, h, w=160, hgt=120, site=VA_CDU_B, read_back=False)
+                g.wmem(Y_ADDR, bytes(y17_in))
+                g.wmem(C_ADDR, bytes(c17_in))
+                run_shot(qb, g, h, w=W17, hgt=H17, site=VA_CDU_B, stride=S17, read_back=False)
+                oy = g.rmem(Y_ADDR, 32 * S17)
+                oc = g.rmem(C_ADDR, 32 * S17)
+
+                # 1. 0-LSB NEON vs scalar-tail parity (cols 0..5 vs 1024..1029) across ALL 32 test rows!
+                for r in range(32):
+                    off = r * S17
+                    assert oy[off + 1024 : off + 1030] == oy[off : off + 6], (
+                        f"Mode {m_name} row {r} Y NEON/scalar tail mismatch!"
+                    )
+                    assert oc[off + 1024 : off + 1030] == oc[off : off + 6], (
+                        f"Mode {m_name} row {r} C NEON/scalar tail mismatch!"
+                    )
+
+                # 2. Measure 33^3 V-Log neutral gray banding across 96 steps (Y=48..143)
+                zero_d = 0
+                lvls = set()
+                for step in range(96):
+                    x0 = step * 8
+                    tile = [oy[r * S17 + x0 + c] for r in range(4) for c in range(4)]
+                    if min(tile) == max(tile):
+                        zero_d += 1
+                    lvls.update(tile)
+                slvls = sorted(lvls)
+                max_gap = max(b - a for a, b in zip(slvls, slvls[1:]))
+
+                # 3. Verify 2D horizontal chroma dithering across adjacent 4:2:2 chroma pairs on row 16..19
+                c_horiz_span = max(
+                    len({oc[r * S17 + x] for x in (0, 2, 4, 6)})
+                    for r in range(16, 20)
+                )
+                mode_stats[m_name] = (zero_d, len(slvls), max_gap, c_horiz_span)
+
+            off_zd, off_dist, off_gap, _ = mode_stats["off"]
+            std_zd, std_dist, std_gap, std_ch = mode_stats["std"]
+            str_zd, str_dist, str_gap, str_ch = mode_stats["strong"]
+            assert off_zd == 96 and off_gap >= 2, f"OFF baseline unexpected: {mode_stats['off']}"
+            assert std_zd == 0 and std_dist >= off_dist + 40, f"STD 4x4 still collapsing: {mode_stats['std']} vs {mode_stats['off']}"
+            assert str_zd == 0 and str_gap == 1 and str_dist >= std_dist, f"STRONG V-Log failed gap=1: {mode_stats['strong']}"
+            assert std_ch >= 2 and str_ch >= 2, f"NV16 horizontal 2D chroma Bayer missing! std={std_ch}, str={str_ch}"
+            print(
+                f"[PASS] QEMU Test 17 (Issue #102 33^3 V-Log 4x4 Bayer + 2D Chroma + NEON/Scalar Parity): "
+                f"OFF(zeroD={off_zd}/96, lvls={off_dist}, gap={off_gap}) -> "
+                f"STD(zeroD={std_zd}/96, lvls={std_dist}, gap={std_gap}, c2D={std_ch}) -> "
+                f"STRONG(zeroD={str_zd}/96, lvls={str_dist}, gap={str_gap}, c2D={str_ch})!"
+            )
+        finally:
+            qb.__exit__(None, None, None)
 
         # Save side-by-side comparison PNG (Original | 100% TealOrange 17^3+Bayer | 50% Strength)
         im_orig = nv16_to_pil(orig_y, orig_c, W, H, scale=2)
@@ -2208,7 +2322,7 @@ def main() -> None:
         cmp.paste(im_50, (im_orig.width * 2 + 16, 0))
         cmp_path = DEVKIT_ROOT / "out" / "lut17_qemu_compare.png"
         cmp.save(cmp_path)
-        print(f"[DONE] All 16/16 lut17.s5p Cortex-A7 QEMU tests PASSED in {time.perf_counter() - t0:.2f}s -> {cmp_path} & {st_sheet_path}")
+        print(f"[DONE] All 17/17 lut17.s5p Cortex-A7 QEMU tests PASSED in {time.perf_counter() - t0:.2f}s -> {cmp_path} & {st_sheet_path}")
 
 
 if __name__ == "__main__":

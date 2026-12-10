@@ -10,7 +10,7 @@
  *   2. Cortex-A7 PMU 1:1 cycle counter (PMCCNTR) with wrap-free 64-bit laps
  *   3. Hardware MMU cacheability inspector (ATS1CPR -> PAR decoder + SCTLR/MPIDR)
  *   4. Multi-phase profiler session (up to 8 phases, pure 32-bit math: ZERO
- *      __aeabi_uldivmod / ZERO FPU / ZERO libc dependencies!)
+ *      __aeabi_uldivmod / ZERO libc dependencies!)
  *   5. ARMv7-A LDREX/STREX SMP atomics for lock-free multi-core work-stealing
  *
  * Safe in BOTH real 3-core DC-S5 hardware (SVC PL1) and single-core QEMU.

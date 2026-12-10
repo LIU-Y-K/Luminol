@@ -76,6 +76,7 @@ typedef struct {
     uint8_t          wifi_5g_en;      /* Mirrored from s_ap_5g: 1=5GHz, 0=2.4GHz */
     uint8_t          wifi_band_dirty; /* 1 when phone wrote SET_WIFI_FREQUENCY_BAND */
     uint8_t          auto_xfer_setting; /* 0x01=ON, 0x02=OFF (default 0x02) */
+    uint8_t          ra_step;         /* random-address ADV restart step (0 = idle) */
 
     uint8_t          pub_mac[6];      /* MSB-first 6-byte BD_ADDR; pub_mac[2..5] = 4B PublicBTAddr */
     uint8_t          xor_key[4];      /* INITIAL_INFORM 4-byte scramble key */
@@ -96,7 +97,11 @@ static const uint8_t k_lab_gatt_svc_le[16] = {
     0x6Au, 0x4Eu, 0x44u, 0x83u, 0x85u, 0x1Bu, 0xE7u, 0x1Fu
 };
 
-static const S5GattCharDef k_lab_gatt_chars[37] = {
+#define LAB_GATT_NUM_CHARS        44u
+
+_Static_assert(S5_GATT_MAX_CHARS >= LAB_GATT_NUM_CHARS, "raise S5_GATT_MAX_CHARS");
+
+static const S5GattCharDef k_lab_gatt_chars[LAB_GATT_NUM_CHARS] = {
     /* 1: INITIAL_INFORM 239c7203-922f-43e9-bdf1-6d1fedf6f43f */
     { LAB_CH_INITIAL_INFORM, S5_GATT_PROP_READ, 0u,
       { 0x3Fu, 0xF4u, 0xF6u, 0xEDu, 0x1Fu, 0x6Du, 0xF1u, 0xBDu, 0xE9u, 0x43u, 0x2Fu, 0x92u, 0x03u, 0x72u, 0x9Cu, 0x23u } },
@@ -208,6 +213,29 @@ static const S5GattCharDef k_lab_gatt_chars[37] = {
     /* 37: GPS_ACTION_NOTIFICATION 437e6512-321a-4a94-9281-fab1bff49a91 */
     { LAB_CH_GPS_NOTIFY, S5_GATT_PROP_NOTIFY, 0u,
       { 0x91u, 0x9Au, 0xF4u, 0xBFu, 0xB1u, 0xFAu, 0x81u, 0x92u, 0x94u, 0x4Au, 0x1Au, 0x32u, 0x12u, 0x65u, 0x7Eu, 0x43u } },
+    /* 38..44: the remaining notify characteristics in the iOS app's notifyUUIDArr (declared only).
+     * The app force-unwraps characteristicsArr[uuid] for any UUID it uses; a missing one traps it. */
+    /* 38: iOS notify list 30185b4a-f18f-44c1-9b19-1bf787956185 */
+    { 38u, S5_GATT_PROP_NOTIFY, 0u,
+      { 0x85u, 0x61u, 0x95u, 0x87u, 0xF7u, 0x1Bu, 0x19u, 0x9Bu, 0xC1u, 0x44u, 0x8Fu, 0xF1u, 0x4Au, 0x5Bu, 0x18u, 0x30u } },
+    /* 39: iOS notify list ca1b02cb-0cdd-42fb-aba4-a4212e019ffb */
+    { 39u, S5_GATT_PROP_NOTIFY, 0u,
+      { 0xFBu, 0x9Fu, 0x01u, 0x2Eu, 0x21u, 0xA4u, 0xA4u, 0xABu, 0xFBu, 0x42u, 0xDDu, 0x0Cu, 0xCBu, 0x02u, 0x1Bu, 0xCAu } },
+    /* 40: iOS notify list 289270d6-c07d-46de-bf70-70f5120234d1 */
+    { 40u, S5_GATT_PROP_NOTIFY, 0u,
+      { 0xD1u, 0x34u, 0x02u, 0x12u, 0xF5u, 0x70u, 0x70u, 0xBFu, 0xDEu, 0x46u, 0x7Du, 0xC0u, 0xD6u, 0x70u, 0x92u, 0x28u } },
+    /* 41: iOS notify list 16726c35-52ef-4d00-868d-099549a90d9b */
+    { 41u, S5_GATT_PROP_NOTIFY, 0u,
+      { 0x9Bu, 0x0Du, 0xA9u, 0x49u, 0x95u, 0x09u, 0x8Du, 0x86u, 0x00u, 0x4Du, 0xEFu, 0x52u, 0x35u, 0x6Cu, 0x72u, 0x16u } },
+    /* 42: iOS notify list 21bd7079-2f9a-40ac-91fd-89871a4ac364 */
+    { 42u, S5_GATT_PROP_NOTIFY, 0u,
+      { 0x64u, 0xC3u, 0x4Au, 0x1Au, 0x87u, 0x89u, 0xFDu, 0x91u, 0xACu, 0x40u, 0x9Au, 0x2Fu, 0x79u, 0x70u, 0xBDu, 0x21u } },
+    /* 43: iOS notify list 0b29969b-a89a-4636-8e63-575d416663d6 */
+    { 43u, S5_GATT_PROP_NOTIFY, 0u,
+      { 0xD6u, 0x63u, 0x66u, 0x41u, 0x5Du, 0x57u, 0x63u, 0x8Eu, 0x36u, 0x46u, 0x9Au, 0xA8u, 0x9Bu, 0x96u, 0x29u, 0x0Bu } },
+    /* 44: iOS notify list e3285094-b091-4883-8885-93ba7e621136 */
+    { 44u, S5_GATT_PROP_NOTIFY, 0u,
+      { 0x36u, 0x11u, 0x62u, 0x7Eu, 0xBAu, 0x93u, 0x85u, 0x88u, 0x83u, 0x48u, 0x91u, 0xB0u, 0x94u, 0x50u, 0x28u, 0xE3u } },
 };
 
 static int lab_ble_hci_tx(void *io_ctx, const uint8_t *pkt, uint32_t len) {
@@ -399,6 +427,75 @@ static void lab_ble_notify_ap_ready(LabBleState *b) {
     }
 }
 
+/* Advertise from a per-body random static address instead of the MT6630 public address.
+ * iOS / macOS cache a peripheral's GATT table per address and our GATT service has no Service
+ * Changed characteristic, so a phone that met the old 24-characteristic table keeps using it and
+ * never sees characteristics 25..44 (the app then traps on them). Bump LAB_BLE_ADDR_GEN whenever
+ * the GATT table changes. The app identifies the camera by the ADV payload, not by this address. */
+#define LAB_BLE_ADDR_GEN          0x02u /* 0x02: 44 chars + Service Changed (handles moved) */
+
+static void lab_ble_send_hci_cmd(LabBleState *b, uint16_t opcode, const uint8_t *p, uint8_t plen) {
+    uint8_t pkt[4u + 16u];
+    if (plen > 16u) return;
+    pkt[0] = 0x01u;
+    pkt[1] = (uint8_t)(opcode & 0xFFu);
+    pkt[2] = (uint8_t)(opcode >> 8);
+    pkt[3] = plen;
+    for (uint32_t i = 0u; i < plen; ++i) pkt[4u + i] = p[i];
+    (void)b->api->bt_hci_send(pkt, 4u + (uint32_t)plen);
+}
+
+/* The four commands go one at a time, each after the previous Command Complete: sent as a burst
+ * through the s5_net ring, the last one (ADV enable) was lost and the camera went silent. */
+#define LAB_RA_WAIT_SR       1u  /* wait for s5netd's LE_Set_Scan_Response_Data (0x2009) */
+#define LAB_RA_WAIT_ADV_ON   2u  /* wait for s5netd's own ADV enable (0x200A) */
+#define LAB_RA_WAIT_ADV_OFF  3u
+#define LAB_RA_WAIT_ADDR     4u
+#define LAB_RA_WAIT_PARAMS   5u
+#define LAB_RA_WAIT_DONE     6u
+
+static void lab_ble_ra_send(LabBleState *b, uint8_t step) {
+    uint8_t off = 0x00u, on = 0x01u;
+    if (step == LAB_RA_WAIT_ADV_OFF) {
+        lab_ble_send_hci_cmd(b, 0x200Au, &off, 1u);         /* LE_Set_Advertising_Enable(0) */
+    } else if (step == LAB_RA_WAIT_ADDR) {
+        uint8_t ra[6];                                       /* random static, LSB-first */
+        for (uint32_t i = 0u; i < 6u; ++i)
+            ra[i] = (uint8_t)(b->pub_mac[5u - i] ^ (uint8_t)(0x5Au + LAB_BLE_ADDR_GEN * (i + 1u)));
+        ra[5] |= 0xC0u;
+        lab_ble_send_hci_cmd(b, 0x2005u, ra, 6u);            /* LE_Set_Random_Address */
+    } else if (step == LAB_RA_WAIT_PARAMS) {
+        const uint16_t iv = 160u;                            /* 100 ms in 0.625 ms units */
+        uint8_t ap[15];
+        for (uint32_t i = 0u; i < 15u; ++i) ap[i] = 0u;
+        ap[0] = (uint8_t)(iv & 0xFFu); ap[1] = (uint8_t)(iv >> 8);
+        ap[2] = (uint8_t)(iv & 0xFFu); ap[3] = (uint8_t)(iv >> 8);
+        ap[4] = 0x00u;                                       /* ADV_IND */
+        ap[5] = 0x01u;                                       /* Own_Address_Type = Random */
+        ap[13] = 0x07u;                                      /* channels 37/38/39 */
+        lab_ble_send_hci_cmd(b, 0x2006u, ap, 15u);           /* LE_Set_Advertising_Parameters */
+    } else if (step == LAB_RA_WAIT_DONE) {
+        lab_ble_send_hci_cmd(b, 0x200Au, &on, 1u);           /* LE_Set_Advertising_Enable(1) */
+    }
+    b->ra_step = step;
+}
+
+/* Called for every HCI event: advance on the Command Complete we are waiting for */
+static void lab_ble_ra_on_hci(LabBleState *b, const uint8_t *pkt, uint32_t len) {
+    if (!b->ra_step || len < 7u || pkt[0] != 0x04u || pkt[1] != 0x0Eu) return;
+    uint16_t op = (uint16_t)(pkt[4] | (pkt[5] << 8));
+    uint8_t  st = pkt[6];
+    switch (b->ra_step) {
+    case LAB_RA_WAIT_SR:     if (op == 0x2009u) { if (st != 0u) b->ra_step = 0u; else b->ra_step = LAB_RA_WAIT_ADV_ON; } break;
+    case LAB_RA_WAIT_ADV_ON: if (op == 0x200Au) { if (st != 0u) b->ra_step = 0u; else lab_ble_ra_send(b, LAB_RA_WAIT_ADV_OFF); } break;
+    case LAB_RA_WAIT_ADV_OFF:if (op == 0x200Au) { if (st != 0u) b->ra_step = 0u; else lab_ble_ra_send(b, LAB_RA_WAIT_ADDR); } break;
+    case LAB_RA_WAIT_ADDR:   if (op == 0x2005u) { if (st != 0u) b->ra_step = 0u; else lab_ble_ra_send(b, LAB_RA_WAIT_PARAMS); } break;
+    case LAB_RA_WAIT_PARAMS: if (op == 0x2006u) { if (st != 0u) b->ra_step = 0u; else lab_ble_ra_send(b, LAB_RA_WAIT_DONE); } break;
+    case LAB_RA_WAIT_DONE:   if (op == 0x200Au) b->ra_step = 0u; break;
+    default:                 b->ra_step = 0u; break;
+    }
+}
+
 static void lab_ble_start_adv(LabBleState *b, uint8_t pairing_mode) {
     if (!b || !b->api || !b->api->bt_adv_raw || !b->bt_active) return;
     uint8_t adv[31];
@@ -407,6 +504,8 @@ static void lab_ble_start_adv(LabBleState *b, uint8_t pairing_mode) {
     uint8_t sr_len  = s5_lumix_build_scan_rsp(sr, "DC-S9", 0x01u); /* modelId=1 -> MC8259 */
     b->adv_pairing = pairing_mode ? 1u : 0u;
     if (b->api->bt_adv_raw(1u, 100u, adv, adv_len, sr, sr_len) == 0) {
+        /* Switch to the random address once s5netd's own ADV setup has completed */
+        if (b->api->bt_hci_send) b->ra_step = LAB_RA_WAIT_SR;
         if (b->api->log_str)
             b->api->log_str(pairing_mode ? "[lab] BLE ADV pairing(0x03)\n" : "[lab] BLE ADV normal(0x00)\n");
     }
@@ -418,6 +517,7 @@ static void lab_ble_on_conn(void *user_ctx, uint32_t ev, uint32_t arg) {
     if (!b) return;
     if (ev == S5_GATT_EV_CONNECTED) {
         b->ble_connected = 1u;
+        b->ra_step       = 0u;
         if (b->api && b->api->log_str) b->api->log_str("[lab] BLE conn\n");
     } else if (ev == S5_GATT_EV_DISCONNECTED) {
         b->ble_connected  = 0u;
@@ -446,6 +546,7 @@ static void lab_ble_bt_ev_cb(void *ctx, uint32_t ev_type, const void *data, uint
         if (b->api && b->api->ui_is_open && b->api->ui_is_open() && b->api->ui_invalidate)
             b->api->ui_invalidate();
     } else if (ev_type == S5_BT_EV_HCI_RX && data && len > 0u) {
+        lab_ble_ra_on_hci(b, (const uint8_t *)data, len);
         s5_gatt_on_hci_rx(&b->gatt, (const uint8_t *)data, len);
     }
 }
@@ -498,7 +599,7 @@ static void lab_ble_init(LabBleState *b, const S5CoreApi *api) {
     b->cam_serial[10] = '\0';
 
     b->auto_xfer_setting = 0x02u;
-    s5_gatt_init(&b->gatt, "DC-S9", k_lab_gatt_svc_le, k_lab_gatt_chars, 37u,
+    s5_gatt_init(&b->gatt, "DC-S9", k_lab_gatt_svc_le, k_lab_gatt_chars, LAB_GATT_NUM_CHARS,
                  lab_ble_hci_tx, b, lab_ble_on_read, lab_ble_on_write, lab_ble_on_conn, b);
 }
 
@@ -520,6 +621,7 @@ static int lab_ble_set_active(LabBleState *b, int enable, uint8_t pairing_mode) 
         b->ap_req_pending   = 0u;
         b->ap_notified      = 0u;
         b->wpa2_requested   = 0u;
+        b->ra_step          = 0u;
         if (b->net_held && b->api->net_set_enabled) {
             b->net_held = 0u;
             (void)b->api->net_set_enabled(0);

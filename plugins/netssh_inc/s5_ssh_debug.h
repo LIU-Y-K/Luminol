@@ -823,6 +823,24 @@ static void dbg_handle_bootguard(const S5CoreApi *api, SshServer *srv, const cha
     sb_u32(s_cmd_out, &p, sizeof(s_cmd_out), bg->total_boots);
     sb_str(s_cmd_out, &p, sizeof(s_cmd_out), " last_crc=0x");
     sb_hex8(s_cmd_out, &p, sizeof(s_cmd_out), bg->last_crc32);
+#ifndef S5_HOST_TEST
+    {
+        uint32_t sctlr = 0u, par1 = 0u, par2 = 0u;
+        __asm__ volatile("mrc p15, 0, %0, c1, c0, 0" : "=r"(sctlr));
+        if ((sctlr & 1u) != 0u) {
+            __asm__ volatile("mcr p15, 0, %1, c7, c8, 0\n\tisb\n\tmrc p15, 0, %0, c7, c4, 0"
+                             : "=r"(par1) : "r"(0x7C0151F4u) : "memory");
+            __asm__ volatile("mcr p15, 0, %1, c7, c8, 0\n\tisb\n\tmrc p15, 0, %0, c7, c4, 0"
+                             : "=r"(par2) : "r"(0x7C015200u) : "memory");
+        }
+        if (((par1 | par2) & 1u) == 0u) {
+            sb_str(s_cmd_out, &p, sizeof(s_cmd_out), " rst=0x");
+            sb_hex8(s_cmd_out, &p, sizeof(s_cmd_out), *(const volatile uint32_t *)(uintptr_t)0x7C0151F4u);
+            sb_str(s_cmd_out, &p, sizeof(s_cmd_out), " fpc=0x");
+            sb_hex8(s_cmd_out, &p, sizeof(s_cmd_out), *(const volatile uint32_t *)(uintptr_t)0x7C015200u);
+        }
+    }
+#endif
     sb_ch(s_cmd_out, &p, sizeof(s_cmd_out), '\n');
     ssh_send_chan_str(srv, s_cmd_out, 0);
     cmd_finish(srv, from_shell, 0u);

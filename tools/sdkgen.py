@@ -192,7 +192,7 @@ def generate_all(reg: dict, out_dir: Path) -> None:
     # 1. Linker scripts for Minimal Stage-1 Bootstrapper, Stage-2 Core Runtime & Relocatable .S5P Plugins
     write_linker_script(out_dir / "s5_loader.ld", "LOADER_CODE", mm["loader_code"]["addr"], mm["loader_code"]["size"], "ldr_soft_key_boot", ".text.ldr_soft_key_boot")
     write_linker_script(out_dir / "s5_mod.ld", "MOD_CODE", mm["mod_code"]["addr"], mm["mod_code"]["size"], "s5_devkit_main", ".text.s5_devkit_main")
-    write_linker_script(out_dir / "s5_plugin.ld", "PLUGIN_CODE", "0x00000000", mm["plugin_arena"]["size"], "s5_plugin_init", ".text.s5_plugin_init")
+    write_linker_script(out_dir / "s5_plugin.ld", "PLUGIN_CODE", "0x00000000", mm["plugin_arena"]["size"], "s5_plugin_entry", ".text.s5_plugin_entry")
 
     # 2. Typed ELF STT_FUNC Thumb-2 symbol bindings (.S) — prevents GNU ld ARM-BLX bug!
     asm_lines = [

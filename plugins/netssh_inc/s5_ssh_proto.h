@@ -96,6 +96,8 @@ typedef struct SshServer {
     uint32_t   auth_lockout_until_ms;
     uint8_t    auth_lockout_active;
     uint8_t    pad_lock[3];
+    uint8_t    wire_io_chunk[S5_WIRE_IO_CHUNK];
+    uint8_t    rx_pay[S5_WIRE_MAX_PAYLOAD];
 } SshServer;
 
 static inline uint32_t ssh_now_ms(void) {
@@ -281,8 +283,6 @@ static inline void ssh_start_mem_stream(SshServer *srv, const volatile uint8_t *
 
 /* ========================= COMMAND DISPATCH & STREAMING ================== */
 
-static uint8_t s_wire_io_chunk[S5_WIRE_IO_CHUNK];
-
 static void ssh_exec_command(SshServer *srv, const char *cmdline) {
     SshSession *s = &srv->sess;
     srv->cmd_count++;
@@ -402,7 +402,7 @@ static void ssh_server_tick(SshServer *srv) {
     if (s->cmd_mode == SSH_CMD_GET_FILE && s->file_open_flag) {
         for (int iter = 0; iter < 12; ++iter) {
             if (s->pending_len > 0u) {
-                int src = wire_send_frame(srv, S5_FRM_DATA, s_wire_io_chunk, s->pending_len);
+                int src = wire_send_frame(srv, S5_FRM_DATA, srv->wire_io_chunk, s->pending_len);
                 if (src == -3) break;
                 if (src != 0) return;
                 s->file_bytes += s->pending_len;
@@ -417,24 +417,24 @@ static void ssh_server_tick(SshServer *srv) {
             }
             uint32_t got = 0u;
             int rc = srv->backend.file_read(srv->backend.ctx, s->file_fd,
-                                            s_wire_io_chunk, sizeof(s_wire_io_chunk), &got);
+                                            srv->wire_io_chunk, sizeof(srv->wire_io_chunk), &got);
             if (rc != 0) {
                 ssh_send_chan_str(srv, "ERR read failed\n", 1);
                 ssh_finish_channel(srv, 1u);
                 return;
             }
             if (got > 0u) {
-                int src = wire_send_frame(srv, S5_FRM_DATA, s_wire_io_chunk, got);
+                int src = wire_send_frame(srv, S5_FRM_DATA, srv->wire_io_chunk, got);
                 if (src == -3) {
                     s->pending_len = got;
-                    s->pending_eof = (got < sizeof(s_wire_io_chunk)) ? 1u : 0u;
+                    s->pending_eof = (got < sizeof(srv->wire_io_chunk)) ? 1u : 0u;
                     break;
                 }
                 if (src != 0) return;
                 s->file_bytes += got;
                 s->idle_ticks = 0u;
             }
-            if (got < sizeof(s_wire_io_chunk)) {
+            if (got < sizeof(srv->wire_io_chunk)) {
                 ssh_finish_channel(srv, 0u);
                 return;
             }
@@ -442,7 +442,7 @@ static void ssh_server_tick(SshServer *srv) {
     } else if (s->cmd_mode == SSH_CMD_MEM_DUMP && s->mem_ptr) {
         for (int iter = 0; iter < 12; ++iter) {
             if (s->pending_len > 0u) {
-                int src = wire_send_frame(srv, S5_FRM_DATA, s_wire_io_chunk, s->pending_len);
+                int src = wire_send_frame(srv, S5_FRM_DATA, srv->wire_io_chunk, s->pending_len);
                 if (src == -3) break;
                 if (src != 0) return;
                 s->mem_off += s->pending_len;
@@ -461,9 +461,9 @@ static void ssh_server_tick(SshServer *srv) {
                 return;
             }
             uint32_t rem = s->mem_len - s->mem_off;
-            uint32_t req = (rem > sizeof(s_wire_io_chunk)) ? (uint32_t)sizeof(s_wire_io_chunk) : rem;
-            for (uint32_t i = 0u; i < req; ++i) s_wire_io_chunk[i] = s->mem_ptr[s->mem_off + i];
-            int src = wire_send_frame(srv, S5_FRM_DATA, s_wire_io_chunk, req);
+            uint32_t req = (rem > sizeof(srv->wire_io_chunk)) ? (uint32_t)sizeof(srv->wire_io_chunk) : rem;
+            for (uint32_t i = 0u; i < req; ++i) srv->wire_io_chunk[i] = s->mem_ptr[s->mem_off + i];
+            int src = wire_send_frame(srv, S5_FRM_DATA, srv->wire_io_chunk, req);
             if (src == -3) {
                 s->pending_len = req;
                 break;
@@ -649,14 +649,13 @@ static void ssh_server_on_data(SshServer *srv, int32_t conn_id, const uint8_t *d
             uint32_t total = S5_WIRE_HDR_SIZE + plen;
             if (s->rx_len < total) break;
 
-            static uint8_t s_rx_pay[S5_WIRE_MAX_PAYLOAD];
-            if (plen > 0u) ssh_memcpy(s_rx_pay, s->rx_buf + S5_WIRE_HDR_SIZE, plen);
+            if (plen > 0u) ssh_memcpy(srv->rx_pay, s->rx_buf + S5_WIRE_HDR_SIZE, plen);
 
             uint32_t rem = s->rx_len - total;
             if (rem > 0u) ssh_memmove(s->rx_buf, s->rx_buf + total, rem);
             s->rx_len = rem;
 
-            wire_handle_frame(srv, ftype, s_rx_pay, plen);
+            wire_handle_frame(srv, ftype, srv->rx_pay, plen);
         }
     }
 }

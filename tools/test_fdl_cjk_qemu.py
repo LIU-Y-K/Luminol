@@ -231,7 +231,7 @@ def make_real_fdl_env(
         "ctx_at_create_path": [],
     }
 
-    # Thin RTOS semaphore stub (0x066C23AC wai_sem / 0x066C2558 sig_sem)
+    # Thin RTOS semaphore stub (0x066C23AC wai_sem / 0x0677BAE2 twai_sem / 0x066C2558 sig_sem)
     def h_wai_sem(gg: vq.GDB):
         sem_id = gg.rreg(0)
         assert sem_id == 0x138, f"Unexpected FDL sem_id=0x{sem_id:X}"
@@ -246,6 +246,11 @@ def make_real_fdl_env(
         stats["sem_depth"] += 1
         assert stats["sem_depth"] == 1, f"Recursive FDL semaphore deadlock! depth={stats['sem_depth']}"
         gg.wreg(0, 0)
+
+    def h_twai_sem(gg: vq.GDB):
+        tmo = gg.rreg(1)
+        assert 0 < tmo <= 1000, f"Expected bounded positive twai_sem timeout, got {tmo}"
+        h_wai_sem(gg)
 
     def h_sig_sem(gg: vq.GDB):
         sem_id = gg.rreg(0)
@@ -376,6 +381,7 @@ def make_real_fdl_env(
 
     h.update({
         0x066C23AC: h_wai_sem,
+        0x0677BAE2: h_twai_sem,
         0x066C23E8: h_dly_tsk,
         0x066C2558: h_sig_sem,
         0x066C1AE8: h_va_ident,

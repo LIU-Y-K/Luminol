@@ -40,7 +40,8 @@ typedef struct {
 
 typedef struct {
     uint8_t        used;
-    uint8_t        pad[3];
+    int8_t         owner_slot;
+    uint8_t        pad[2];
     s5_bt_event_cb on_event;
     void          *ctx;
 } S5BtListener;
@@ -58,7 +59,7 @@ typedef struct {
     uint8_t       no_daemon;
     uint8_t       pad0;
     volatile uint32_t poll_busy;
-    volatile uint32_t tx_lock;
+    S5TaskMutex   tx_lock;
     uint64_t      zc_rx_retained_mask;
     S5NetListener listeners[S5_NET_MAX_LISTENERS];
     S5NetConn     conns[S5_NET_MAX_CONNS];
@@ -215,18 +216,14 @@ static int net_tx_push2(uint16_t type, int32_t handle,
     uint32_t pad_len = (len + 3u) & ~3u;
     uint32_t total = (uint32_t)sizeof(S5NetFrameHdr) + pad_len;
 
-    while (__sync_lock_test_and_set(&s_net.tx_lock, 1u) != 0u) {
-#ifndef S5_HOST_TEST
-        __asm__ volatile("yield" ::: "memory");
-#endif
-    }
+    s5_mutex_lock(&s_net.tx_lock);
 
     uint32_t head = hdr->tx_head;
     uint32_t tail = hdr->tx_tail;
     net_dmb();
     if (head >= cap || tail >= cap || net_ring_free(head, tail, cap) < total) {
         hdr->rtos_drops++;
-        __sync_lock_release(&s_net.tx_lock);
+        s5_mutex_unlock(&s_net.tx_lock);
         return S5_NET_ERR_FULL;
     }
     int was_empty = (head == tail);
@@ -263,7 +260,7 @@ static int net_tx_push2(uint16_t type, int32_t handle,
      * finished draining right up to `head` while we were writing this frame. */
     uint32_t tail_after = hdr->tx_tail;
     uint32_t lready     = hdr->linux_ready;
-    __sync_lock_release(&s_net.tx_lock);
+    s5_mutex_unlock(&s_net.tx_lock);
     if (lready != 0u && (was_empty || tail_after == head))
         net_icc_kick(S5_NET_ICC_KICK);
     return S5_NET_OK;
@@ -321,6 +318,8 @@ void s5_net_init(void) {
     /* Starts strictly DISABLED (0 overhead until explicitly enabled) */
     uint8_t *p = (uint8_t *)&s_net;
     for (uint32_t i = 0u; i < sizeof(s_net); ++i) p[i] = 0u;
+    for (uint32_t i = 0u; i < S5_BT_MAX_LISTENERS; ++i)
+        s_net.bt_listeners[i].owner_slot = -1;
 }
 
 static int net_has_boot_marker(const volatile uint8_t *shm) {
@@ -366,9 +365,18 @@ int s5_net_set_enabled(int enable) {
         net_dmb();
         if (hdr->magic == S5_NET_SHM_MAGIC && hdr->linux_ready != 0u) {
             uint32_t ticks0 = hdr->linux_ticks;
-            for (uint32_t w = 0u; w < 100u && hdr->linux_ready != 0u; ++w) {
+            int stale_sleep_candidate = (hdr->rtos_enabled == 0u &&
+                                         s_net.mt6630_hw_on == 0u &&
+                                         *(const volatile uint32_t *)(uintptr_t)S5_VA_NETMW_PWR_REFMASK == 0u) ? 1 : 0;
+            uint32_t max_w = stale_sleep_candidate ? 4u : 100u; /* 80 ms if frozen after dram_sleep, else 2000 ms */
+            for (uint32_t w = 0u; w < max_w && hdr->linux_ready != 0u; ++w) {
                 (void)s5_fw_rtos_dly_tsk(20u);
                 net_dmb();
+                if (stale_sleep_candidate && hdr->linux_ticks != ticks0) {
+                    /* CPU3 daemon is actively running teardown -> allow full 2s graceful drain */
+                    stale_sleep_candidate = 0;
+                    max_w = 100u;
+                }
             }
             if (hdr->linux_ready != 0u) {
                 if (hdr->rtos_enabled == 0u && hdr->linux_ticks == ticks0 &&
@@ -475,6 +483,12 @@ int s5_net_set_enabled(int enable) {
             s_net.udps[i].used = 0u;
             s_net.udps[i].on_event = 0;
             s_net.udps[i].ctx = 0;
+        }
+        for (uint32_t i = 0u; i < S5_BT_MAX_LISTENERS; ++i) {
+            s_net.bt_listeners[i].used       = 0u;
+            s_net.bt_listeners[i].owner_slot = -1;
+            s_net.bt_listeners[i].on_event   = 0;
+            s_net.bt_listeners[i].ctx        = 0;
         }
         s_net.zc_rx_retained_mask = 0u;
         s_net.last_linux_ready = 0u;
@@ -829,23 +843,18 @@ void *s5_net_zc_tx_alloc(int32_t *out_slot) {
     volatile uint8_t *shm = net_shm_base();
     if (!shm) return 0;
     S5NetShmHdr *hdr = (S5NetShmHdr *)(void *)shm;
-    while (__sync_lock_test_and_set(&s_net.tx_lock, 1u) != 0u) {
-#ifndef S5_HOST_TEST
-        __asm__ volatile("yield" ::: "memory");
-#endif
-    }
-    net_dmb();
+    s5_mutex_lock(&s_net.tx_lock);
     for (uint32_t n = 0u; n < S5_NET_ZC_TX_SLOTS; ++n) {
         uint32_t s = ((uint32_t)s_net.zc_tx_cursor + n) & (S5_NET_ZC_TX_SLOTS - 1u);
         if (hdr->zc_tx_owner[s] == S5_NET_ZC_FREE) {
             hdr->zc_tx_owner[s] = S5_NET_ZC_PRODUCER;
             s_net.zc_tx_cursor = (uint8_t)((s + 1u) & (S5_NET_ZC_TX_SLOTS - 1u));
-            __sync_lock_release(&s_net.tx_lock);
+            s5_mutex_unlock(&s_net.tx_lock);
             if (out_slot) *out_slot = (int32_t)s;
             return (void *)net_zc_tx_ptr(s);
         }
     }
-    __sync_lock_release(&s_net.tx_lock);
+    s5_mutex_unlock(&s_net.tx_lock);
     return 0;
 }
 
@@ -893,13 +902,9 @@ static int net_zc_tx_submit(int32_t slot_id, uint8_t proto, int32_t handle,
         net_dmb();
         return rc;
     }
-    while (__sync_lock_test_and_set(&s_net.tx_lock, 1u) != 0u) {
-#ifndef S5_HOST_TEST
-        __asm__ volatile("yield" ::: "memory");
-#endif
-    }
+    s5_mutex_lock(&s_net.tx_lock);
     hdr->zc_tx_pkts++;
-    __sync_lock_release(&s_net.tx_lock);
+    s5_mutex_unlock(&s_net.tx_lock);
     return (int)len;
 }
 
@@ -1057,10 +1062,12 @@ void s5_net_release_owner(int32_t owner_slot) {
     }
     for (uint32_t i = 0u; i < S5_BT_MAX_LISTENERS; ++i) {
         if (s_net.bt_listeners[i].used &&
-            net_cb_owned_by((const void *)s_net.bt_listeners[i].on_event, owner_slot)) {
-            s_net.bt_listeners[i].used     = 0u;
-            s_net.bt_listeners[i].on_event = 0;
-            s_net.bt_listeners[i].ctx      = 0;
+            ((int32_t)s_net.bt_listeners[i].owner_slot == owner_slot ||
+             net_cb_owned_by((const void *)s_net.bt_listeners[i].on_event, owner_slot))) {
+            s_net.bt_listeners[i].used       = 0u;
+            s_net.bt_listeners[i].owner_slot = -1;
+            s_net.bt_listeners[i].on_event   = 0;
+            s_net.bt_listeners[i].ctx        = 0;
         }
     }
     net_dmb();
@@ -1070,11 +1077,15 @@ void s5_net_release_owner(int32_t owner_slot) {
 
 int s5_bt_register_cb(s5_bt_event_cb on_event, void *ctx) {
     if (!on_event) return S5_NET_ERR_INVAL;
+    int32_t owner = s5_plugin_find_owner_by_pc((uintptr_t)on_event & ~(uintptr_t)1u);
+    if (owner < 0)
+        owner = s5_plugin_find_owner_by_pc((uintptr_t)__builtin_return_address(0) & ~(uintptr_t)1u);
     for (uint32_t i = 0u; i < S5_BT_MAX_LISTENERS; ++i) {
         if (!s_net.bt_listeners[i].used) {
-            s_net.bt_listeners[i].used     = 1u;
-            s_net.bt_listeners[i].on_event = on_event;
-            s_net.bt_listeners[i].ctx      = ctx;
+            s_net.bt_listeners[i].used       = 1u;
+            s_net.bt_listeners[i].owner_slot = (int8_t)owner;
+            s_net.bt_listeners[i].on_event   = on_event;
+            s_net.bt_listeners[i].ctx        = ctx;
             return (int)i;
         }
     }
@@ -1084,9 +1095,10 @@ int s5_bt_register_cb(s5_bt_event_cb on_event, void *ctx) {
 int s5_bt_unregister_cb(int32_t handle) {
     if (handle < 0 || (uint32_t)handle >= S5_BT_MAX_LISTENERS || !s_net.bt_listeners[handle].used)
         return S5_NET_ERR_NOT_FOUND;
-    s_net.bt_listeners[handle].used     = 0u;
-    s_net.bt_listeners[handle].on_event = 0;
-    s_net.bt_listeners[handle].ctx      = 0;
+    s_net.bt_listeners[handle].used       = 0u;
+    s_net.bt_listeners[handle].owner_slot = -1;
+    s_net.bt_listeners[handle].on_event   = 0;
+    s_net.bt_listeners[handle].ctx        = 0;
     return S5_NET_OK;
 }
 

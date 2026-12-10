@@ -293,7 +293,7 @@ static volatile uint8_t s_ttl_hw_fail = 0u; /* 0=OK, 1=G0(mode), 2=G1(ae), 3=TV,
 static volatile uint8_t s_mb_fail     = 0u; /* 0=OK, 1=OFF, 2=RDY0, 3=TTL, 4=HND, 5=CFG0 */
 
 /* ============================================================================
- * Dual-Alias Memory & Thumb-2 Patching Primitives (Zero-FPU, 16-bit Alignment Safe)
+ * Dual-Alias Memory & Thumb-2 Patching Primitives (16-bit Alignment Safe)
  * ============================================================================ */
 
 static inline uint16_t mem_read_u16(uint32_t va) {
@@ -779,19 +779,30 @@ static int ttl_apply(int32_t mode, int32_t bounce_en, int32_t use_dist) {
 
 static volatile uint32_t s_tbl_lock = 0u;
 
-static inline void sensor_tbl_lock(void) {
+static inline uint32_t sensor_tbl_lock(void) {
+    uint32_t cpsr = 0u;
+    __asm__ volatile(
+        "mrs %0, cpsr\n\t"
+        "cpsid i"
+        : "=r"(cpsr) :: "memory");
     while (__sync_lock_test_and_set(&s_tbl_lock, 1u) != 0u) {
         __asm__ volatile("yield" ::: "memory");
     }
+    __asm__ volatile("dmb sy" ::: "memory");
+    return cpsr;
 }
 
-static inline void sensor_tbl_unlock(void) {
+static inline void sensor_tbl_unlock(uint32_t saved_cpsr) {
+    __asm__ volatile("dmb sy" ::: "memory");
     __sync_lock_release(&s_tbl_lock);
+    if ((saved_cpsr & 0x80u) == 0u) {
+        __asm__ volatile("cpsie i" ::: "memory");
+    }
 }
 
 static void sensor_tables_write_60(void) {
     /* TBL0 STOCK: (0, 0, 60, 0x08AAC02B), TBL18 STOCK: (0, 0, 60, 0x08AAC1D8) */
-    sensor_tbl_lock();
+    uint32_t irq = sensor_tbl_lock();
     mem_write_u32_dual(VA_TBL0  + 0x04u, 0u);
     mem_write_u32_dual(VA_TBL0  + 0x08u, 0u);
     mem_write_u32_dual(VA_TBL0  + 0x0Cu, 60u);
@@ -800,7 +811,7 @@ static void sensor_tables_write_60(void) {
     mem_write_u32_dual(VA_TBL18 + 0x08u, 0u);
     mem_write_u32_dual(VA_TBL18 + 0x0Cu, 60u);
     mem_write_u32_dual(VA_TBL18 + 0x10u, 0x08AAC1D8u);
-    sensor_tbl_unlock();
+    sensor_tbl_unlock(irq);
 }
 
 static void sensor_tables_write_120(void) {
@@ -809,7 +820,7 @@ static void sensor_tables_write_120(void) {
      *   TBL18 (slot 0x12, AF/pre-shutter): f1=0, sidx=2, fps=120, cfg=0x08AAC1D8 (MUST keep stock slot-18 cfg!)
      * Overwriting TBL18.cfg with 0x08AAC04C prevents DFD 240fps (slot 6) release during AF-C shutter
      * preemption, wedging AE (+0xb7c != 1) into a 20-frame timeout (~200ms lag) + ae_err=0x18 full-power blowout. */
-    sensor_tbl_lock();
+    uint32_t irq = sensor_tbl_lock();
     mem_write_u32_dual(VA_TBL0  + 0x04u, 0u);
     mem_write_u32_dual(VA_TBL0  + 0x08u, 2u);
     mem_write_u32_dual(VA_TBL0  + 0x0Cu, 120u);
@@ -818,13 +829,13 @@ static void sensor_tables_write_120(void) {
     mem_write_u32_dual(VA_TBL18 + 0x08u, 2u);
     mem_write_u32_dual(VA_TBL18 + 0x0Cu, 120u);
     mem_write_u32_dual(VA_TBL18 + 0x10u, 0x08AAC1D8u);
-    sensor_tbl_unlock();
+    sensor_tbl_unlock(irq);
 }
 
 static void sensor_tables_write_af120(void) {
     /* AF-only 120fps: keep TBL0 (idle LCD LiveView) at 100% stock 60fps,
      * only elevate TBL18 (AF / pre-shutter) to 120fps while preserving stock slot-18 cfg. */
-    sensor_tbl_lock();
+    uint32_t irq = sensor_tbl_lock();
     mem_write_u32_dual(VA_TBL0  + 0x04u, 0u);
     mem_write_u32_dual(VA_TBL0  + 0x08u, 0u);
     mem_write_u32_dual(VA_TBL0  + 0x0Cu, 60u);
@@ -833,7 +844,7 @@ static void sensor_tables_write_af120(void) {
     mem_write_u32_dual(VA_TBL18 + 0x08u, 2u);
     mem_write_u32_dual(VA_TBL18 + 0x0Cu, 120u);
     mem_write_u32_dual(VA_TBL18 + 0x10u, 0x08AAC1D8u);
-    sensor_tbl_unlock();
+    sensor_tbl_unlock(irq);
 }
 
 /* Chained BL hook @ 0x06664348 (sole caller of 0x066642CC -> b.w 0x065A254E).
@@ -1947,10 +1958,6 @@ static void flash_restore_all(int is_hot_unload) {
     }
 }
 
-static void flash_on_deinit(void) {
-    flash_restore_all(1);
-}
-
 static void flash_hook_power_off(void) {
     pwr_off_fn_t next_fn = s_next_pwr_off;
     flash_restore_all(0);
@@ -1959,7 +1966,7 @@ static void flash_hook_power_off(void) {
 }
 
 /* ============================================================================
- * Luminol UI Callbacks & Telemetry Formatters (Zero-FPU)
+ * Luminol UI Callbacks & Telemetry Formatters
  * ============================================================================ */
 
 static void str_copy(char *dst, const char *src, uint32_t cap) {
@@ -2560,10 +2567,12 @@ static void fl_action_help(void *ctx) {
  * Plugin Entry Point
  * ============================================================================ */
 
-__attribute__((section(".text.s5_plugin_init")))
-int s5_plugin_init(const S5CoreApi *api) {
-    if (!api || api->abi_major != S5_PLUGIN_ABI_MAJOR)
+static S5CoreApi s_api_store;
+
+static int flash_on_register(const S5PluginCtx *ctx) {
+    if (s5_plugin_bind_api(ctx, &s_api_store) != 0)
         return -1;
+    const S5CoreApi *api = &s_api_store;
     s_api = api;
 
     /* Initialize TTL & lifecycle defaults */
@@ -2576,11 +2585,7 @@ int s5_plugin_init(const S5CoreApi *api) {
     s_ttl.use_focus_dist = 1u;
     s_f120.active        = 0xFFu;
 
-    /* 1. Register hot-unload deinit callback + warm-reboot dram_sleep hook (dual safety!) */
-    if (api->struct_size >= (uint32_t)(offsetof(S5CoreApi, register_deinit) + sizeof(api->register_deinit)) &&
-        api->register_deinit) {
-        (void)api->register_deinit(flash_on_deinit);
-    }
+    /* 1. Hook warm-reboot dram_sleep ahead of Core teardown (dual safety with on_deinit!) */
     if (api->hook_inline(VA_POWER_OFF_DRAM_SLEEP, (void *)flash_hook_power_off,
                          &s_id_pwr_off, (void **)&s_next_pwr_off) != S5_HOOK_OK) {
         api->log_str("[flash] ERR: failed to hook power_off dram_sleep\n");
@@ -2843,4 +2848,24 @@ int s5_plugin_init(const S5CoreApi *api) {
     api->trace_push('F');
     api->log_str("[flash] 4-in-1 ready: TTL v4.5 + FLASH120 + MBURST + TTL-FastBurst + Fn2\n");
     return 0;
+}
+
+static void flash_deinit_v3(const S5PluginCtx *ctx, s5_deinit_reason_t reason) {
+    (void)ctx;
+    flash_restore_all(reason == S5_DEINIT_UNLOAD ? 1 : 0);
+}
+
+static const S5PluginDesc g_flash_desc = {
+    .magic           = S5_PLUGIN_DESC_MAGIC,
+    .abi_major       = S5_PLUGIN_ABI_MAJOR,
+    .name            = "flash",
+    .flags           = S5_PLG_FLAG_NONE,
+    .on_register     = flash_on_register,
+    .on_config_ready = 0,
+    .on_deinit       = flash_deinit_v3,
+};
+
+__attribute__((section(".text.s5_plugin_entry")))
+const S5PluginDesc *s5_plugin_entry(void) {
+    return &g_flash_desc;
 }

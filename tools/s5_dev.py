@@ -12,7 +12,7 @@ Examples:
   python3 tools/s5_dev.py push plugins/cavetst.c --persist
   python3 tools/s5_dev.py unload cavetst.s5p
   python3 tools/s5_dev.py log --follow
-  python3 tools/s5_dev.py mem 0x079FC000 0x4EB000 --audit-ff
+  python3 tools/s5_dev.py mem 0x07A60000 0x487000 --audit-ff
   python3 tools/s5_dev.py key open
   python3 tools/s5_dev.py press menu down set
   python3 tools/s5_dev.py screen out.png
@@ -106,6 +106,7 @@ PLG_STATUS_NAMES = {
     5: "ERR_RELOC",
     6: "ERR_INIT",
     7: "UNLOADED",
+    8: "QUIESCING",
 }
 
 UI_KEY_MAP = {
@@ -304,10 +305,10 @@ class S5PtpClient:
             if n <= 0:
                 raise PtpError("USB Bulk OUT stalled / zero bytes written")
             off += n
-        # USB PTP Bulk requires a short/zero-length packet if transfer is exact multiple of wMaxPacketSize
-        mps = self.ep_out.wMaxPacketSize or 512
-        if len(data) > 0 and (len(data) % mps) == 0:
-            self.ep_out.write(b"", timeout=self.timeout_ms)
+        # Per PIMA 15740 §7.1.1 & verified on live DC-S5 (04da:2382), fixed-length PTP containers
+        # (ContainerLength != 0xFFFFFFFF) terminate at exact byte count; sending a trailing ZLP
+        # when len(data) % wMaxPacketSize == 0 causes Bulk-OUT timeout because the camera already
+        # moved to the Response phase without arming another OUT TRB.
 
     def _read_container(self) -> tuple[int, int, int, bytes]:
         """Read one full PTP Bulk-IN container -> (ctype, code, tid, payload)."""
@@ -440,9 +441,10 @@ def parse_ledger(data: bytes) -> dict:
         raise PtpError(f"Invalid S5PluginLedger magic 0x{magic:08X}")
     rec_fmt = "<32sIIIIiBBBB"
     rec_sz = struct.calcsize(rec_fmt)
+    max_slots = max(0, (len(data) - hdr_sz) // rec_sz)
     records = []
     off = hdr_sz
-    for idx in range(min(listed_count, 16)):
+    for idx in range(min(listed_count, max_slots)):
         if off + rec_sz > len(data):
             break
         name_raw, load_base, payload_sz, bss_sz, crc32, init_rc, status, *_ = struct.unpack_from(rec_fmt, data, off)
@@ -529,8 +531,8 @@ def cmd_push(ptp: S5PtpClient, args: argparse.Namespace) -> None:
         raise SystemExit(f"Plugin file not found: {target}")
 
     s5p_bytes = target.read_bytes()
-    if len(s5p_bytes) < 32 or s5p_bytes[:4] != b"S5P1":
-        raise SystemExit(f"Not a valid S5P1 plugin binary: {target}")
+    if len(s5p_bytes) < 32 or s5p_bytes[:4] != b"S5P3":
+        raise SystemExit(f"Not a valid S5P3 plugin binary: {target}")
     max_s5p = MAX_TX_CHUNK - 32
     if len(s5p_bytes) > max_s5p:
         raise SystemExit(
@@ -907,8 +909,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_log.add_argument("--src", choices=sorted(LOG_SRC_MAP.keys()), default="ring")
     p_log.add_argument("-f", "--follow", action="store_true", help="Continuously tail ring log")
 
-    p_mem = sub.add_parser("mem", help="Read-only safe DRAM dump (e.g. live 4.92 MiB cave audit)")
-    p_mem.add_argument("addr", help="Start VA (hex or dec, e.g. 0x079FC000)")
+    p_mem = sub.add_parser("mem", help="Read-only safe DRAM dump (e.g. live 4.53 MiB PB3 cave audit)")
+    p_mem.add_argument("addr", help="Start VA (hex or dec, e.g. 0x07A60000)")
     p_mem.add_argument("length", help="Byte length (hex or dec, e.g. 0x4EB000)")
     p_mem.add_argument("--out", help="Write raw bytes to file")
     p_mem.add_argument("--audit-ff", action="store_true", help="Count non-0xFF bytes across dumped range")

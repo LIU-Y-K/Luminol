@@ -159,11 +159,11 @@ python tools\deploy_sd.py audit --target G:\
 ## 六、开发者指南：二次开发、修改与编译
 
 ### 1. 源码位置与架构红线
-- 插件源码：[`plugins/flash.c`](../plugins/flash.c)
-- L2 QEMU 回归用例：[`tools/test_flash_qemu.py`](../tools/test_flash_qemu.py)
+- 插件源码：[`plugins/flash.c`](../../plugins/flash.c)
+- L2 QEMU 回归用例：[`tools/test_flash_qemu.py`](../../tools/test_flash_qemu.py)
 - 编译产物：`out/mods/flash.s5p`
 - **关键架构约束（修改源码时严禁违反）**：
-  1. **Zero-FPU / Zero-ARM-BLX**：禁止使用 `float`/`double` 及浮点指令，所有计算必须使用定点数/整数。
+  1. **SoftFP-ABI / Zero-ARM-BLX**：统一使用 `softfp` ABI（严禁 `hard` 与 `libm` 外部符号；闪光灯控制逻辑保持纯整数/定点最轻量）。
   2. **极低栈深**：单函数调用链 `max_stack <= 1024 B`（当前实测 `80 B`）。
   3. **严禁触碰禁区**：绝对不写 `20_osdover`（`0x0F000000..0x0F9FFFFF`）及旧版代码洞（`0x06370000..0x06378FFF` / `0x8637xxxx`）。全部状态保存在插件自身 `.bss` 中。
   4. **16-bit 对齐写入**：MC801 固件多处 Thumb-2 Hook 地址满足 `VA % 4 == 2`（如 `0x064C90CA / 923E / 9346 / 93B6`），对 `0x86xxxxxx` 高别名区必须使用 `mem_write_u32_dual()` 按两个 `uint16_t` 拆分写入，禁止非对齐 32-bit `STR`。
@@ -172,7 +172,7 @@ python tools\deploy_sd.py audit --target G:\
   7. **双保险全量还原（热卸载 + 关机）**：任何新增的直接字节补丁与延迟安装 Hook 都必须在幂等函数 `flash_restore_all()` 中还原/摘除，由 `api->register_deinit(flash_on_deinit)`（DevLink 热卸载）与 `0x0644F9BE`（`dram_sleep` 关机）共同保障。
 
 ### 2. 本地编译与测试
-工具链安装与完整编译环境说明见 [`docs/PLUGIN_LIFECYCLE_GUIDE.md`](PLUGIN_LIFECYCLE_GUIDE.md)。在仓库根目录运行：
+工具链安装与完整编译环境说明见 [`docs/guides/plugin-development.md`](../guides/plugin-development.md)。在仓库根目录运行：
 
 ```bash
 # 编译 Core 与全部 .s5p 插件（自动运行 Gate 1~3 静态安全审计与宿主机单测）
@@ -184,12 +184,12 @@ python3 tools/run_qemu_suite.py --only flash
 
 编译成功时 Gate 3 会输出类似审计结果：
 ```text
-[PASS] Gate 3 [plugin:flash.s5p]: payload=9936 B, bss=204 B, relocs=277, total=11076 B, Zero-FPU=OK, Zero-ARM-BLX=OK, max_stack=80 B
+[PASS] Gate 3 [plugin:flash.s5p]: payload=19784 B, bss=796 B, relocs=468, total=21688 B, FPU=NEON-VFPv4(softfp), Zero-ARM-BLX=OK, max_stack=88 B
 ```
 
 ### 3. 常用扩展修改点速查
-- **修改默认参数范围或步进**：编辑 `plugins/flash.c` 中 `s5_plugin_init()` 里的 `tune_items[]` 数组（`int_min / int_max / int_step / int_fast_step`）以及对应 `fl_set_*` 中的 `clamp_i32()` 上下限。
+- **修改默认参数范围或步进**：编辑 `plugins/flash.c` 中 `flash_on_register()` 里的 `tune_items[]` 数组（`int_min / int_max / int_step / int_fast_step`）以及对应 `fl_set_*` 中的 `clamp_i32()` 上下限。
 - **修改 `ADAPTIVE v4.5` 分档逻辑**：编辑 `ttl_decide_core_c()`（约 366～500 行），内部完整保留了 144 区环境光扫描、APEX 距离 `Dv` 估算、三道硬件稳态门禁及 Stage 2A/2B 分档。
 - **验证修改安全性**：
-  - 每次改动后务必确认 Gate 3 的 `Zero-FPU=OK`、`Zero-ARM-BLX=OK`、`max_stack <= 1024 B`。
+  - 每次改动后务必确认 Gate 3 的 `FPU=NEON-VFPv4(softfp)`、`Zero-ARM-BLX=OK`、`max_stack <= 1024 B`。
   - 建议使用 Unicorn Engine（`UC_CPU_ARM_CORTEX_A7`）加载真实解包的 `build/safe_updater_unpacked/03_program.bin` 与重定位后的 `out/mods/flash.s5p`，离线验证全部路径与 `flash_hook_power_off()` 关机逐字节回滚无误后再上真机。

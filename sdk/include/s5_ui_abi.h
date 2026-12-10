@@ -24,9 +24,10 @@
 #define S5_UI_CFG_MAGIC           0x4B443553u /* "S5DK" */
 #define S5_UI_CFG_VERSION         1u
 
-#define S5_UI_MAX_PAGES           40u
-#define S5_UI_MAX_ITEMS          240u        /* <= 255: preserves uint8_t item_count ABI */
-#define S5_UI_MAX_HUDS           16u
+#define S5_UI_MAX_PAGES           64u
+#define S5_UI_MAX_ITEMS          512u        /* Promoted lazily to s5_heap when >32 items */
+#define S5_UI_MAX_HUDS           24u
+#define S5_UI_PAGE_MAX_VIS        64u        /* Max visible items collected per page */
 #define S5_UI_NAV_DEPTH           3u
 #define S5_UI_ROWS_PER_PAGE       7u         /* No bottom footer bar -> 7 crisp rows fit cleanly */
 #define S5_UI_RAIL_ROWS_MAX       7u         /* Visible slots per vertical L1/L2 rail */
@@ -243,6 +244,7 @@ typedef struct {
     uint32_t cache_evict_intra;       /* Intra-frame vgFinish() overflow evictions (>128 glyphs) */
     uint32_t pb1_heal_cnt;            /* 05_postboot1.bin hook self-heal count */
     uint32_t diag_flush_cnt;          /* Number of S5_UI.LOG diagnostic flushes to SD */
+    uint32_t total_item_count;        /* Exact active item count (>255 safe; item_count saturates at 255) */
 } S5UiRuntimeState;
 
 /* OpenVG error checkpoint stage IDs (stored in g_ui_state.last_vg_stage) */
@@ -386,6 +388,7 @@ void       s5_ui_refresh_system_pages(void);
 
 /* Renderer entrypoints (implemented in s5_ui_render.c) */
 void       s5_ui_ensure_cjk_font(void);
+void       s5_ui_render_reset(void);
 void       s5_ui_render_shutdown(void);
 void       s5_ui_render_overlay(uint32_t dpy, uint32_t surf);
 void       s5_ui_gfx_fill_rrect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, uint32_t rgba8);

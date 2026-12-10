@@ -49,7 +49,7 @@
  *          record-start deadlock at 07_postboot3:0x07737D82 rcv_mbx across all bitrates).
  *        - 4K/C4K/4K-A ALL-I (0x0090..B8): 100% untouched native stock 400M 4:2:2 10-bit H.264.
  *
- * ZERO FPU/VFP, ZERO libc/heap, ZERO SD I/O inside hooks or dram_sleep teardown, stack <= 256 B.
+ * ZERO libc/heap, ZERO SD I/O inside hooks or dram_sleep teardown, stack <= 256 B.
  */
 #include <stddef.h>
 #include "s5_plugin_abi.h"
@@ -250,7 +250,7 @@ typedef struct __attribute__((aligned(64))) {
 _Static_assert(offsetof(VpPersistTables, prof_tbl) == 64u, "VpPersistTables prof_tbl must be 64B-aligned");
 _Static_assert(sizeof(VpPersistTables) <= 0x1000u, "VpPersistTables must fit inside 0x07201000..0x07201FFF");
 
-static char             s_log_buf[240];
+static char             s_log_buf[288];
 
 static const S5CoreApi *s_api              = 0;
 static int32_t          s_enabled          = 1;
@@ -404,6 +404,8 @@ static int vp_list_has_u16(const uint16_t *arr, uint32_t n, uint16_t v) {
     return 0;
 }
 
+static int vp_og3k_48_is_unlocked(void);
+
 static int vp_is_qid_unlocked(uint16_t base_qid, int is_pal) {
     if (!vp_is_active())
         return 0;
@@ -414,6 +416,8 @@ static int vp_is_qid_unlocked(uint16_t base_qid, int is_pal) {
             return 1;
     } else {
         if (s_og_en && vp_list_has_u16(VP_QIDS_OG_NTSC, VP_ARR_LEN(VP_QIDS_OG_NTSC), base_qid))
+            return 1;
+        if (vp_og3k_48_is_unlocked() && base_qid == 0x009Du)
             return 1;
         if (vp_list_has_u16(VP_QIDS_59K_NTSC, VP_ARR_LEN(VP_QIDS_59K_NTSC), base_qid))
             return 1;
@@ -513,6 +517,12 @@ static int vp_write_u32_verified(uint32_t va, uint32_t val, int sync_icache) {
     return (*p == val) ? 1 : 0;
 }
 
+#include "vpatch_inc/vp_og3k.h"
+
+static int vp_og3k_48_is_unlocked(void) {
+    return ((s_og3k_active_mask & VP_OG3K_BIT_48) != 0u) ? 1 : 0;
+}
+
 static int vp_verify_core_anchors(void) {
     uint32_t n = VP_ARR_LEN(k_core_anchors);
     uint8_t ok = 0u;
@@ -575,7 +585,7 @@ static int vp_persist_is_valid(const VpPersistTables *tbl) {
 }
 
 /* Prefill ALL 12 immutable profile & rc12 slots ONCE into Core-owned persistent RAM (0x07201000)
- * during s5_plugin_init() (before hooks install).
+ * during on_register() (before hooks install).
  *   - Eliminates lazy runtime population & lock-timeout tear across consecutive rcp_prof() calls
  *     in stock 0x06547C48 / 0x06547F5C (which uses call #2 w[18] as divisor).
  *   - Survives s5_plugin_unload() arena zeroing (s5_plugin_mgr.c:562) & hot-reload with ZERO bytes
@@ -669,15 +679,23 @@ static void vp_sync_fmt_table(int force_stock) {
 
     int active = (!force_stock && vp_is_active()) ? 1 : 0;
     uint8_t unlocked = 0u;
+    uint32_t min_va = 0xFFFFFFFFu, max_va = 0u;
     for (uint32_t i = 0u; i < n; ++i) {
         int want_unlock = active && (!k_fmt_tbl[i].is_alli || s_alli_en);
         uint32_t target = want_unlock ? k_fmt_tbl[i].unlock_val : k_fmt_tbl[i].stock_val;
         uint32_t cur = s5_mmio_rd32(k_fmt_tbl[i].addr);
-        if (cur == target || vp_write_u32_verified(k_fmt_tbl[i].addr, target, 1)) {
+        if (cur == target) {
+            if (want_unlock)
+                unlocked++;
+        } else if (vp_write_u32_verified(k_fmt_tbl[i].addr, target, 0)) {
+            if (k_fmt_tbl[i].addr < min_va) min_va = k_fmt_tbl[i].addr;
+            if (k_fmt_tbl[i].addr > max_va) max_va = k_fmt_tbl[i].addr;
             if (want_unlock)
                 unlocked++;
         }
     }
+    if (min_va <= max_va && s_api && s_api->icache_sync_smp)
+        s_api->icache_sync_smp(min_va, (max_va - min_va) + 4u);
     s_fmt_applied = unlocked;
 }
 
@@ -799,6 +817,9 @@ static void vp_menu_append_all(uint16_t *buf, uint32_t *io_count, int is_pal,
     if (!is_pal) {
         if (s_og_en)
             vp_menu_append_group(buf, io_count, VP_QIDS_OG_NTSC, VP_ARR_LEN(VP_QIDS_OG_NTSC),
+                                 vis_evaluated, crop_en);
+        if (vp_og3k_48_is_unlocked())
+            vp_menu_append_group(buf, io_count, VP_QIDS_OG3K_48_NTSC, VP_ARR_LEN(VP_QIDS_OG3K_48_NTSC),
                                  vis_evaluated, crop_en);
         vp_menu_append_group(buf, io_count, VP_QIDS_59K_NTSC, VP_ARR_LEN(VP_QIDS_59K_NTSC),
                              vis_evaluated, crop_en);
@@ -927,6 +948,7 @@ static void vp_restore_rec_max_sec(void) {
 static void vp_sync_all_ram_state(int force_stock) {
     vp_sync_fmt_table(force_stock);
     vp_sync_s74c_vbv2_all(force_stock);
+    vp_og3k_sync_state(force_stock);
     vp_sync_live_menu(force_stock);
     if (force_stock || !vp_is_active())
         vp_restore_rec_max_sec();
@@ -970,6 +992,12 @@ static void vp_write_log(void) {
     s5_str_append_u32(s_log_buf, &pos, sizeof(s_log_buf), s_og_en ? 1u : 0u);
     s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), " ai=");
     s5_str_append_u32(s_log_buf, &pos, sizeof(s_log_buf), s_alli_en ? 1u : 0u);
+    s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), " 3k=");
+    s5_str_append_u32(s_log_buf, &pos, sizeof(s_log_buf), (uint32_t)s_og3k_mode);
+    s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), "/");
+    s5_str_append_u32(s_log_buf, &pos, sizeof(s_log_buf), s_og3k_detours_on);
+    s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), " pb3=");
+    s5_str_append_u32(s_log_buf, &pos, sizeof(s_log_buf), s_og3k_pb3_applied);
     s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), "\n");
 
     if (s_api->file_write_all("A:\\VPAT.LOG", s_log_buf, pos) != 0)
@@ -1027,6 +1055,9 @@ static void vp_hook_menu_copy(uint16_t *dst, const uint16_t *src) {
         else if (src_va == VP_ADDR_DRAM_PAL_MOV_TPL) is_pal = 1;
 
         if (is_pal >= 0) {
+            /* Sync 3K Open Gate BEFORE building menu so s_og3k_active_mask matches new NTSC/PAL freq! */
+            vp_og3k_sync_state(0);
+
             if (vp_spin_lock(&s_vp_lock, 4096u)) {
                 uint32_t cnt = 0u;
                 while (cnt < VP_MENU_BUF_MAX_ENTRIES && dst[cnt * 4u] != 0xFFFFu)
@@ -1139,14 +1170,16 @@ static void vp_unhook_id(S5HookId *id) {
     }
 }
 
-static void vp_on_deinit(void) {
+static void vp_on_deinit_reason(s5_deinit_reason_t reason) {
     /* 1. Stop new work immediately */
     s_committed      = 0u;
     s_deinited       = 1u;
     s_latched_br_idx = (uint32_t)VP_BR_200M;
     s5_dmb_sy();
 
-    /* 2. Remove all 6 hooks FIRST (keep s_next_* valid while draining any in-flight callbacks) */
+    /* 2. Disarm 3K Open Gate detours + heal timer + LV hook & remove all 6 base hooks FIRST
+     *    (keep s_next_* valid while draining any in-flight callbacks) */
+    vp_og3k_teardown_detours();
     vp_unhook_id(&s_hk_limit);
     vp_unhook_id(&s_hk_allow);
     vp_unhook_id(&s_hk_menu);
@@ -1155,20 +1188,34 @@ static void vp_on_deinit(void) {
     vp_unhook_id(&s_hk_bps);
     s_hooks_ok = 0u;
 
-    /* 3. Bounded RTOS-yielding quiescence drain of in-flight hook callbacks: yield CPU to μITRON
-     *    via api->yield_ms(2) (dly_tsk) so any preempted lower-priority stock video task gets
-     *    scheduled and exits vp_cb_leave() cleanly before Core zeroes plugin code (s5_plugin_mgr.c:563). */
-    for (uint32_t wait_ms = 0u; s_active_cbs != 0u && wait_ms < 2000u; wait_ms += 2u) {
-        if (s_api && s_api->yield_ms)
+    /* 3. Bounded quiescence drain of in-flight hook callbacks.
+     *    On S5_DEINIT_UNLOAD, yield via api->yield_ms(2) so preempted lower-priority tasks exit
+     *    before Core zeroes plugin code. On S5_DEINIT_POWER_OFF, never sleep (pure CPU yield). */
+    if (reason == S5_DEINIT_UNLOAD) {
+        for (uint32_t wait_ms = 0u; s_active_cbs != 0u && wait_ms < 2000u; wait_ms += 2u) {
+            if (s_api && s_api->yield_ms)
+                s_api->yield_ms(2u);
+            else
+                s5_cpu_yield();
+            s5_dmb_sy();
+        }
+        /* One 2ms grace yield if any 3K Open Gate mid-function detour was active */
+        if (s_og3k_ever_touched && s_api && s_api->yield_ms)
             s_api->yield_ms(2u);
-        else
+    } else {
+        for (uint32_t spin = 0u; s_active_cbs != 0u && spin < 65536u; ++spin) {
             s5_cpu_yield();
-        s5_dmb_sy();
+            s5_dmb_sy();
+        }
     }
 
-    /* 4. Restore touched firmware RAM state back to 100% stock ONLY when anchors & commit were valid
-     *    AND in-flight callbacks drained cleanly (on partial hook install rollback, caller clears
-     *    s_core_valid = 0 BEFORE vp_on_deinit!). */
+    /* 4. Restore touched firmware RAM state back to 100% stock ONLY when anchors & commit were valid.
+     *    Re-sweep LV hook & heal timer after drain to prevent any late re-arm during POWER_OFF. */
+    vp_unhook_id(&s_hk_lv);
+    vp_og3k_update_heal_timer(0u);
+    if (s_core_valid) {
+        vp_og3k_sync_state(2);
+    }
     if (s_core_valid && s_active_cbs == 0u) {
         vp_sync_s74c_vbv2_all(2);
         vp_sync_fmt_table(2);
@@ -1184,7 +1231,12 @@ static void vp_on_deinit(void) {
         s_next_prof  = 0;
         s_next_rc12  = 0;
         s_next_bps   = 0;
+        s_next_lv    = 0;
     }
+}
+
+static void vp_on_deinit(void) {
+    vp_on_deinit_reason(S5_DEINIT_UNLOAD);
 }
 
 /* ========================= Luminol Declarative UI Callbacks ========================= */
@@ -1218,9 +1270,12 @@ static void vp_set_enabled(void *ctx, int32_t v) {
         }
         return;
     }
-    *(int32_t *)ctx = v ? 1 : 0;
+    int32_t nv = v ? 1 : 0;
+    if (nv == *(int32_t *)ctx && s_api && s_api->ui_is_open && !s_api->ui_is_open())
+        return;
+    *(int32_t *)ctx = nv;
     vp_update_latched_br();
-    vp_sync_all_ram_state(v ? 0 : 1);
+    vp_sync_all_ram_state(nv ? 0 : 1);
     if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
         if (v) {
             uint32_t idx = (s_br_idx >= 0 && s_br_idx < (int32_t)VP_BR_COUNT)
@@ -1252,6 +1307,8 @@ static void vp_set_bitrate(void *ctx, int32_t v) {
     }
     if (v < 0) v = 0;
     if (v >= (int32_t)VP_BR_COUNT) v = (int32_t)(VP_BR_COUNT - 1u);
+    if (v == *(int32_t *)ctx && s_api && s_api->ui_is_open && !s_api->ui_is_open())
+        return;
     *(int32_t *)ctx = v;
     vp_update_latched_br();
     vp_sync_s74c_vbv2_all(0);
@@ -1276,7 +1333,10 @@ static void vp_set_og_en(void *ctx, int32_t v) {
         }
         return;
     }
-    *(int32_t *)ctx = v ? 1 : 0;
+    int32_t nv = v ? 1 : 0;
+    if (nv == *(int32_t *)ctx && s_api && s_api->ui_is_open && !s_api->ui_is_open())
+        return;
+    *(int32_t *)ctx = nv;
     vp_sync_live_menu(0);
     if (s_api && s_api->ui_is_open && s_api->ui_is_open())
         s_api->ui_invalidate();
@@ -1299,11 +1359,53 @@ static void vp_set_alli_en(void *ctx, int32_t v) {
         }
         return;
     }
-    *(int32_t *)ctx = v ? 1 : 0;
+    int32_t nv = v ? 1 : 0;
+    if (nv == *(int32_t *)ctx && s_api && s_api->ui_is_open && !s_api->ui_is_open())
+        return;
+    *(int32_t *)ctx = nv;
     vp_sync_fmt_table(0);
     vp_sync_live_menu(0);
     if (s_api && s_api->ui_is_open && s_api->ui_is_open())
         s_api->ui_invalidate();
+}
+
+static void vp_set_og3k_mode(void *ctx, int32_t v) {
+    if (vp_is_recording()) {
+        if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
+            if (s_api->ui_toast)
+                s_api->ui_toast("录制中禁止修改视频设置，请先停止录制", 1800u);
+            s_api->ui_invalidate();
+        }
+        return;
+    }
+    if (!s_core_valid || !s_og3k_p3_anchors) {
+        if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
+            if (s_api->ui_toast)
+                s_api->ui_toast(s_core_valid ? "3K OpenGate 锚点校验失败" : vp_init_err_toast(), 1500u);
+            s_api->ui_invalidate();
+        }
+        return;
+    }
+    if (v < 0) v = 0;
+    if (v >= (int32_t)VP_OG3K_COUNT) v = (int32_t)(VP_OG3K_COUNT - 1u);
+    if (v == *(int32_t *)ctx && s_api && s_api->ui_is_open && !s_api->ui_is_open())
+        return;
+    *(int32_t *)ctx = v;
+    vp_og3k_sync_state(0);
+    vp_sync_live_menu(0);
+    if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
+        if (s_api->ui_toast) {
+            if (v == VP_OG3K_OFF)
+                s_api->ui_toast("已关闭 3K OpenGate (恢复原厂)", 1500u);
+            else if (v == VP_OG3K_48P)
+                s_api->ui_toast("已开启 3K OpenGate 48p (NTSC)", 1500u);
+            else if (v == VP_OG3K_60P50P)
+                s_api->ui_toast("已开启 3K OpenGate 60p/50p", 1500u);
+            else
+                s_api->ui_toast("已开启 3K OpenGate 48/50/60p", 1500u);
+        }
+        s_api->ui_invalidate();
+    }
 }
 
 static void vp_fmt_caps(void *ctx, char *buf, uint32_t cap) {
@@ -1360,6 +1462,12 @@ static void vp_fmt_status(void *ctx, char *buf, uint32_t cap) {
     s5_str_append_u32(buf, &pos, cap, s_fmt_applied);
     s5_str_append(buf, &pos, cap, " V");
     s5_str_append_u32(buf, &pos, cap, s5_mmio_rd32(VP_S74C_VBV2_ADDR[0]));
+    if (s_og3k_mode != VP_OG3K_OFF) {
+        s5_str_append(buf, &pos, cap, " 3K:");
+        s5_str_append_u32(buf, &pos, cap, s_og3k_detours_on);
+        if (s_og3k_pb3_applied > 0u)
+            s5_str_append(buf, &pos, cap, "P");
+    }
 }
 
 static void vp_act_refresh(void *ctx) {
@@ -1410,19 +1518,33 @@ static void vp_preload_persisted_cfg(void) {
         s_og_en = v ? 1 : 0;
     if (s_api->kv_get_i32(h, "_ui.4", &v) == S5_KV_OK)
         s_alli_en = v ? 1 : 0;
+    if (s_api->kv_get_i32(h, "_ui.8", &v) == S5_KV_OK) {
+        if (v < 0) v = 0;
+        if (v >= (int32_t)VP_OG3K_COUNT) v = (int32_t)(VP_OG3K_COUNT - 1u);
+        s_og3k_mode = v;
+    }
 }
 
 /* ========================= Plugin Entrypoint ========================= */
 
-__attribute__((section(".text.s5_plugin_init")))
-int s5_plugin_init(const S5CoreApi *api) {
-    if (!api || api->abi_major != S5_PLUGIN_ABI_MAJOR)
+static void vp_deferred_log_cb(void *ctx) {
+    (void)ctx;
+    if (!s_deinited)
+        vp_write_log();
+}
+
+static S5CoreApi s_api_store;
+
+static int vp_on_register(const S5PluginCtx *ctx) {
+    if (s5_plugin_bind_api(ctx, &s_api_store) != 0)
         return -1;
+    const S5CoreApi *api = &s_api_store;
     s_api              = api;
     s_enabled          = 1;
     s_br_idx           = VP_BR_200M; /* Conservative stock 200M default */
     s_og_en            = 1;
     s_alli_en          = 1;
+    s_og3k_mode        = VP_OG3K_OFF; /* Conservative opt-in default */
     s_latched_br_idx   = (uint32_t)VP_BR_200M;
     s_deinited         = 0u;
     s_committed        = 0u;
@@ -1449,15 +1571,11 @@ int s5_plugin_init(const S5CoreApi *api) {
     s_next_rc12        = 0;
     s_next_bps         = 0;
 
-    /* Teardown registration is MANDATORY before mutating any firmware RAM or hooks */
-    if (api->struct_size < (uint32_t)(offsetof(S5CoreApi, register_deinit) + sizeof(api->register_deinit)) ||
-        !api->register_deinit ||
-        api->register_deinit(vp_on_deinit) != 0) {
-        return -2;
-    }
-
     /* Pre-load persisted KV settings before activating (compatible with "v_patch" KV namespace) */
     vp_preload_persisted_cfg();
+
+    /* Verify 3K Open Gate anchors (non-fatal to core 6K/5.9K/ALL-I if mismatched) */
+    vp_og3k_init();
 
     if (vp_verify_core_anchors()) {
         /* Prefill ALL 12 immutable profile & rc12 slots ONCE before installing hooks */
@@ -1496,7 +1614,12 @@ int s5_plugin_init(const S5CoreApi *api) {
         }
     }
 
-    vp_write_log();
+    /* Defer normal-boot A:\VPAT.LOG SD write onto s5_sched (PRIO_LOW, saves ~35 ms at boot!);
+     * flush immediately only when anchor/hook verification failed so failure logs never drop. */
+    if (s_init_err != VP_INIT_OK || !api->sched_post_deferred ||
+        api->sched_post_deferred(0u, S5_SCHED_PRIO_LOW, vp_deferred_log_cb, 0) != 0) {
+        vp_write_log();
+    }
 
     S5UiHandle l1 = api->ui_add_l1_tab("视频解锁", FOURCC_VPAT);
     if (l1 < 0) {
@@ -1504,7 +1627,7 @@ int s5_plugin_init(const S5CoreApi *api) {
         return -10;
     }
 
-    static const S5UiItemSpec items[7] = {
+    static const S5UiItemSpec items[8] = {
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 1u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
@@ -1531,6 +1654,13 @@ int s5_plugin_init(const S5CoreApi *api) {
             .ctx = &s_alli_en, .get_val = vp_get_i32, .set_val = vp_set_alli_en,
         },
         {
+            .plugin_fourcc = FOURCC_VPAT, .item_id = 8u, .kind = S5_UI_ENUM,
+            .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
+            .label = "解锁 3K OpenGate",
+            .enum_labels = VP_OG3K_LABELS, .enum_count = VP_OG3K_COUNT,
+            .ctx = &s_og3k_mode, .get_val = vp_get_i32, .set_val = vp_set_og3k_mode,
+        },
+        {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 5u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON,
             .label = "各帧率安全上限",
@@ -1549,7 +1679,7 @@ int s5_plugin_init(const S5CoreApi *api) {
             .on_action = vp_act_refresh,
         },
     };
-    for (uint32_t i = 0u; i < 7u; ++i) {
+    for (uint32_t i = 0u; i < 8u; ++i) {
         if (api->ui_register_item(l1, &items[i]) < 0) {
             vp_on_deinit();
             return -11;
@@ -1557,6 +1687,26 @@ int s5_plugin_init(const S5CoreApi *api) {
     }
 
     api->trace_push('V');
-    api->log_str("[v_patch] unified video unlock + opt-in 5.9K 250M/265M VBV2 plugin ready (default 200M)\n");
+    api->log_str("[v_patch] unified video unlock + 3K OpenGate (48/50/60p) + 5.9K VBV2 plugin ready\n");
     return 0;
+}
+
+static void vp_deinit_v3(const S5PluginCtx *ctx, s5_deinit_reason_t reason) {
+    (void)ctx;
+    vp_on_deinit_reason(reason);
+}
+
+static const S5PluginDesc g_vp_desc = {
+    .magic           = S5_PLUGIN_DESC_MAGIC,
+    .abi_major       = S5_PLUGIN_ABI_MAJOR,
+    .name            = "v_patch",
+    .flags           = S5_PLG_FLAG_NONE,
+    .on_register     = vp_on_register,
+    .on_config_ready = 0,
+    .on_deinit       = vp_deinit_v3,
+};
+
+__attribute__((section(".text.s5_plugin_entry")))
+const S5PluginDesc *s5_plugin_entry(void) {
+    return &g_vp_desc;
 }

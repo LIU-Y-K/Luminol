@@ -52,7 +52,7 @@ static S5HookNode s_nodes[S5_HOOK_MAX_NODES];
 static uint8_t    s_low_pool_used[POOL_MAX_SLOTS];
 static uint8_t    s_high_pool_used[POOL_MAX_SLOTS];
 static int32_t    s_hook_loading_owner = -1;
-static volatile uint32_t s_hook_lock   = 0u;
+static S5TaskMutex s_hook_lock = S5_TASK_MUTEX_INIT;
 
 #ifdef S5_HOST_TEST
 static uint8_t s_host_low_pool[POOL_MAX_SLOTS * TRAMP_SLOT_BYTES] __attribute__((aligned(4)));
@@ -66,23 +66,11 @@ static inline void mem_barrier(void) {
 }
 
 static void hook_lock_acquire(void) {
-#ifndef S5_HOST_TEST
-    while (__sync_lock_test_and_set(&s_hook_lock, 1u) != 0u) {
-        __asm__ volatile("yield" ::: "memory");
-    }
-    __asm__ volatile("dmb sy" ::: "memory");
-#else
-    (void)s_hook_lock;
-#endif
+    s5_mutex_lock(&s_hook_lock);
 }
 
 static void hook_lock_release(void) {
-#ifndef S5_HOST_TEST
-    __asm__ volatile("dmb sy" ::: "memory");
-    __sync_lock_release(&s_hook_lock);
-#else
-    (void)s_hook_lock;
-#endif
+    s5_mutex_unlock(&s_hook_lock);
 }
 
 static void write_next_slot(void **slot, void *val) {
@@ -92,7 +80,7 @@ static void write_next_slot(void **slot, void *val) {
 }
 
 void s5_hook_init(void) {
-    s_hook_lock = 0u;
+    s5_mutex_init(&s_hook_lock);
     s_hook_loading_owner = -1;
     for (uint32_t i = 0u; i < S5_HOOK_MAX_SITES; ++i) {
         s_sites[i].in_use = 0u;
@@ -622,11 +610,14 @@ static int hook_remove_unlocked(S5HookId id) {
         s_nodes[prev].next_node = next;
         write_next_slot(s_nodes[prev].next_fn_slot, after_target);
     } else {
-        /* Removing HEAD node! */
-        s->head_node = next;
+        /* Removing HEAD node! Retarget site BEFORE mutating head so a failed
+         * trampoline/range update leaves the old head node intact and callable. */
         if (next >= 0) {
-            (void)site_retarget_head(s, s_nodes[next].replacement);
+            int rrc = site_retarget_head(s, s_nodes[next].replacement);
+            if (rrc != S5_HOOK_OK)
+                return rrc;
         }
+        s->head_node = next;
     }
 
     if (next >= 0) {

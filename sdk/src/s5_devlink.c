@@ -4,10 +4,10 @@
  * BL hook. Non-DevLink PTP opcodes are forwarded untouched to stock 0x07F81578.
  *
  * Safety invariants:
- *   - Zero FPU instructions, Zero ARM BLX, max_stack <= 1024 B
+ *   - SoftFP-ABI, Zero ARM BLX, max_stack <= 1024 B
  *   - MEM_READ strictly whitelisted to safe mapped DRAM (rejects MMIO / unmapped)
  *   - FILE_WRITE blocks firmware updater filenames (MC801e.upd / *.upd)
- *   - PUSH_PLUGIN validates S5P1 header + CRC32 BEFORE unloading any live plugin
+ *   - PUSH_PLUGIN validates S5P3 header + CRC32 BEFORE unloading any live plugin
  */
 #include "s5_devlink.h"
 #include "s5_key_abi.h"

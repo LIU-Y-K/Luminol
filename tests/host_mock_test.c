@@ -11,15 +11,18 @@
 #include "s5_plugin_abi.h"
 #include "s5_ui_abi.h"
 #include "s5_devlink.h"
+#include "s5_sched_abi.h"
 #include "common/s5_ble_gatt.h"
 #include "common/s5_photo_cdu.h"
 #include "common/s5_lv_lut.h"
 #include "common/s5_smp_pool.h"
+#include "common/s5_gl_lookup.h"
 #include "../plugins/lumixlab_inc/s5_lab_ble_codec.h"
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "../plugins/lumixlab_inc/s5_lab_http.h"
 #pragma GCC diagnostic pop
+#include "../plugins/burst_inc/s5_burst_logic.h"
 
 extern int s5_hook_test_thumb16_safe(uint16_t hw);
 extern int s5_hook_test_thumb32_safe(uint16_t hw1, uint16_t hw2);
@@ -246,6 +249,54 @@ uint32_t s5_fw_fs_find_close(uint32_t handle, uint32_t extra) {
     v_find_close_calls++;
     return 0u;
 }
+int32_t s5_fw_fs_file_exists(const char *path) {
+    if (!v_sd_present || !path) return 0;
+    for (uint32_t i = 0u; i < VSD_MAX_FILES; ++i) {
+        if (v_files[i].used && strcmp(v_files[i].path, path) == 0) return 1;
+    }
+    return 0;
+}
+int32_t s5_fw_fs_unlink(const char *path) {
+    if (!v_sd_present || !path) return -1;
+    for (uint32_t i = 0u; i < VSD_MAX_FILES; ++i) {
+        if (v_files[i].used && strcmp(v_files[i].path, path) == 0) {
+            v_files[i].used = 0;
+            v_files[i].len = 0u;
+            return 0;
+        }
+    }
+    return -1;
+}
+int32_t s5_fw_fs_dir_exists(const char *path) {
+    if (!v_sd_present || !path) return 0;
+    size_t n = strlen(path);
+    if (n < 3u) return 0;
+    char pfx[68];
+    if (n >= sizeof(pfx) - 2u) return 0;
+    memcpy(pfx, path, n);
+    if (pfx[n - 1u] != '\\') pfx[n++] = '\\';
+    pfx[n] = '\0';
+    for (uint32_t i = 0u; i < VSD_MAX_FILES; ++i) {
+        if (v_files[i].used && strncmp(v_files[i].path, pfx, n) == 0) return 1;
+    }
+    return 0;
+}
+uint32_t s5_fw_fs_fstat_raw(uint32_t fd, void *stat_buf_576) {
+    if (!stat_buf_576 || v_open_slot < 0 || v_open_slot >= (int)VSD_MAX_FILES || !v_files[v_open_slot].used)
+        return 0xA406u;
+    (void)fd;
+    memset(stat_buf_576, 0, 0x240u);
+    uint64_t sz = (uint64_t)v_files[v_open_slot].len;
+    uint32_t lo = (uint32_t)(sz & 0xFFFFFFFFu);
+    uint32_t hi = (uint32_t)(sz >> 32);
+    memcpy((uint8_t *)stat_buf_576 + 0x208u, &lo, 4u);
+    memcpy((uint8_t *)stat_buf_576 + 0x20Cu, &hi, 4u);
+    return 0u;
+}
+int32_t s5_fw_rtos_twai_sem(uint32_t sem_id, int32_t timeout_ticks) {
+    (void)sem_id; (void)timeout_ticks;
+    return 0;
+}
 uint32_t s5_fw_egl_query_surface(uint32_t d, uint32_t s, uint32_t a, int32_t *v) { (void)d; (void)s; *v = (a == 0x3057u) ? 960 : 640; return 1u; }
 void     s5_fw_vg_seti(uint32_t p, int32_t v) { (void)p; (void)v; }
 int32_t  s5_fw_vg_geti(uint32_t p) { (void)p; return 1; }
@@ -274,6 +325,16 @@ int32_t  s5_fw_icc_write(uint16_t ch, const void *buf, uint32_t len, int32_t tim
 }
 int32_t  s5_fw_icc_reg_cb(uint16_t ch, void *cb) { (void)ch; (void)cb; return 0; }
 void     s5_ui_render_overlay(uint32_t dpy, uint32_t surf) { (void)dpy; (void)surf; }
+int      s5_ui_render_check_truncated(uint8_t focus_zone, int has_l2, int show_chevron,
+                                      const char *label, const char *value,
+                                      int *out_lbl_trunc, int *out_val_trunc) {
+    (void)focus_zone; (void)has_l2; (void)show_chevron;
+    int lt = (label && strlen(label) > 24) ? 1 : 0;
+    int vt = (value && strlen(value) > 24) ? 1 : 0;
+    if (out_lbl_trunc) *out_lbl_trunc = lt;
+    if (out_val_trunc) *out_val_trunc = vt;
+    return (lt || vt) ? 1 : 0;
+}
 
 /* Real C function chain simulation for LIST.TXT tail-appended order */
 typedef int (*chain_fn)(int v);
@@ -573,6 +634,27 @@ static void test_ui_framework(void) {
     assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* L2 -> L1 */
     assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1);    /* L1 -> "插件功能" */
     assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* L1 -> LIST (cursor=0, LiveCounter index 3 is visible!) */
+
+    /* 3d. DISP full-text viewer (replaces global reset shortcut; only pops modal on truncated text!) */
+    assert(s5_ui_handle_key(S5_UI_KEY_DISP) == 1);
+    assert(s5_ui_is_dialog_open() == 0); /* Short item -> toast only, NO accidental reset dialog! */
+    S5UiItemSpec long_it = {
+        .plugin_fourcc = 0x54535431u, .item_id = 99u, .kind = S5_UI_INFO,
+        .label = "VeryLongPluginLabelThatExceedsColumnWidth",
+    };
+    S5UiHandle long_h = s5_ui_register_item(s5_ui_get_current_page(), &long_it);
+    assert(long_h >= 0);
+    /* Jump to newly appended long_it (UP wraps from 0 -> last item) */
+    assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1);
+    assert(s5_ui_handle_key(S5_UI_KEY_DISP) == 1);
+    assert(s5_ui_is_dialog_open() == 1);
+    assert(s5_ui_get_active_dialog()->btn_count == 1u);
+    assert(strstr(s5_ui_get_active_dialog()->message, "VeryLongPluginLabelThatExceedsColumnWidth") != NULL);
+    /* Pressing DISP again dismisses the single-button full-text dialog cleanly */
+    assert(s5_ui_handle_key(S5_UI_KEY_DISP) == 1);
+    assert(s5_ui_is_dialog_open() == 0);
+    assert(s5_ui_unregister_item(long_h) == 0);
+    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1); /* wrap back to cursor=0 */
     /* Snapshot LiveCounter hash once via initial 100ms tick before measuring 3 no-change skips */
     s5_ui_on_poll_tick(100u);
     g_ui_state.live_diff_redraws = 0u;
@@ -2277,6 +2359,13 @@ static int host_dir_test_cb(const S5DirEntry *e, void *ctx) {
     return 1;
 }
 
+static int host_dir_recurse_cb(const S5DirEntry *e, void *ctx) {
+    (void)e;
+    int *rc_out = (int *)ctx;
+    *rc_out = s5_dir_list("A:\\MODS", host_dir_test_cb, 0);
+    return 1;
+}
+
 static void test_dir_list(void) {
     vsd_reset();
     v_find_close_calls = 0u;
@@ -2315,7 +2404,10 @@ static void test_dir_list(void) {
     assert(s5_dir_list("B:\\", host_dir_test_cb, &c) == 1);
     assert(v_find_close_calls == 6u);
 
-    /* 6. Strict FAT32 8.3 & bounds rejection */
+    /* 6. Strict FAT32 8.3 & bounds rejection + recursion guard */
+    int rec_rc = 0;
+    assert(s5_dir_list("A:\\", host_dir_recurse_cb, &rec_rc) == 3);
+    assert(rec_rc == S5_ERR_BUSY);
     assert(s5_dir_list(NULL, host_dir_test_cb, &c) == S5_ERR_INVAL);
     assert(s5_dir_list("A:\\", NULL, &c) == S5_ERR_INVAL);
     assert(s5_dir_list("C:\\", host_dir_test_cb, &c) == S5_ERR_INVAL);
@@ -3595,11 +3687,463 @@ static void test_lab_gallery_video_and_thumb(void) {
     assert(lht_tcache_get(&h, gal.items[0].obj_id, &gal.items[0], tc_out, sizeof(tc_out)) == 0u);
 }
 
+typedef struct {
+    int   order[8];
+    int   n;
+    int   timer_hits;
+} SchedTestCtx;
+
+typedef struct {
+    SchedTestCtx *st;
+    int           id;
+} SchedJobArg;
+
+typedef struct {
+    uintptr_t addr;
+    int32_t   owner_slot;
+} MockPcOwner;
+
+static MockPcOwner v_mock_pc_owners[8];
+static uint32_t    v_mock_pc_owner_cnt = 0u;
+
+static void mock_pc_owners_reset(void) {
+    v_mock_pc_owner_cnt = 0u;
+}
+
+static void mock_pc_owner_add(uintptr_t addr, int32_t slot) {
+    if (v_mock_pc_owner_cnt < 8u) {
+        v_mock_pc_owners[v_mock_pc_owner_cnt].addr = addr & ~(uintptr_t)1u;
+        v_mock_pc_owners[v_mock_pc_owner_cnt].owner_slot = slot;
+        v_mock_pc_owner_cnt++;
+    }
+}
+
+int32_t s5_plugin_find_owner_by_pc(uintptr_t pc) {
+    uintptr_t a = pc & ~(uintptr_t)1u;
+    for (uint32_t i = 0u; i < v_mock_pc_owner_cnt; ++i) {
+        if (v_mock_pc_owners[i].addr == a)
+            return v_mock_pc_owners[i].owner_slot;
+    }
+    return -1;
+}
+
+static void sched_test_job(void *ctx) {
+    assert(s5_sched_is_busy() == 1);
+    SchedJobArg *arg = (SchedJobArg *)ctx;
+    if (arg->st->n < 8) arg->st->order[arg->st->n++] = arg->id;
+}
+
+static void sched_test_timer(void *ctx, uint32_t now_ms) {
+    (void)now_ms;
+    assert(s5_sched_is_busy() == 1);
+    SchedTestCtx *st = (SchedTestCtx *)ctx;
+    st->timer_hits++;
+}
+
+static void sched_rt_plugin_job(void *ctx) { (void)ctx; }
+static void sched_rt_plugin_timer(void *ctx, uint32_t now_ms) { (void)ctx; (void)now_ms; }
+
+static void test_sched_and_sync(void) {
+    /* 1. Verify S5TryLock / S5TaskMutex / S5IrqSpinlock basic semantics */
+    S5TryLock tl = S5_TRYLOCK_INIT;
+    assert(s5_trylock_acquire(&tl) == 1);
+    assert(s5_trylock_acquire(&tl) == 0);
+    s5_trylock_release(&tl);
+    assert(s5_trylock_acquire(&tl) == 1);
+    s5_trylock_release(&tl);
+
+    S5TaskMutex mtx = S5_TASK_MUTEX_INIT;
+    s5_mutex_lock(&mtx);
+    s5_mutex_unlock(&mtx);
+
+    S5IrqSpinlock irq = S5_IRQ_SPINLOCK_INIT;
+    uint32_t fl = s5_irq_lock_acquire(&irq);
+    s5_irq_lock_release(&irq, fl);
+
+    /* 2. Verify s5_sched periodic timers + priority/delay deferred jobs + owner release */
+    s5_sched_init();
+    SchedTestCtx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+
+    /* Advance baseline clock to 1000 ms */
+    assert(s5_sched_tick(1000u) == 0u);
+
+    s5_sched_set_loading_owner(3);
+    S5SchedHandle th = s5_sched_add_timer(50u, sched_test_timer, &ctx);
+    assert(th != S5_SCHED_INVALID_HANDLE);
+
+    SchedJobArg j_low  = { &ctx, 1 };
+    SchedJobArg j_high = { &ctx, 2 };
+    SchedJobArg j_dly  = { &ctx, 3 };
+    assert(s5_sched_post_deferred(0u,   S5_SCHED_PRIO_LOW,  sched_test_job, &j_low)  == S5_OK);
+    assert(s5_sched_post_deferred(0u,   S5_SCHED_PRIO_HIGH, sched_test_job, &j_high) == S5_OK);
+    assert(s5_sched_post_deferred(200u, S5_SCHED_PRIO_HIGH, sched_test_job, &j_dly)  == S5_OK);
+
+    /* At t=1000: arm timer (0 fires yet), run high then low immediate jobs, keep delayed job pending */
+    assert(s5_sched_tick(1000u) == 2u);
+    assert(ctx.n == 2 && ctx.order[0] == 2 && ctx.order[1] == 1);
+    assert(ctx.timer_hits == 0);
+
+    /* At t=1050: timer fires once; delayed job still waiting for t=1200 */
+    assert(s5_sched_tick(1050u) == 1u);
+    assert(ctx.timer_hits == 1 && ctx.n == 2);
+
+    /* Release owner 3: must cancel BOTH timer AND delayed job cleanly! */
+    assert(s5_sched_release_owner(3) == 2u);
+    assert(s5_sched_tick(1300u) == 0u);
+    assert(ctx.timer_hits == 1 && ctx.n == 2);
+
+    S5SchedStats st;
+    s5_sched_get_stats(&st);
+    assert(st.active_timers == 0u && st.pending_jobs == 0u && st.jobs_run == 2u && st.timers_fired == 1u);
+    assert(s5_sched_is_busy() == 0);
+
+    /* P1-1: Runtime PC-first owner resolution when s_loading_owner == -1 (prevents orphan-timer UAF) */
+    s5_sched_set_loading_owner(-1);
+    mock_pc_owners_reset();
+    mock_pc_owner_add((uintptr_t)sched_rt_plugin_timer, 5);
+    mock_pc_owner_add((uintptr_t)sched_rt_plugin_job,   5);
+    S5SchedHandle rt_t = s5_sched_add_timer(100u, sched_rt_plugin_timer, 0);
+    assert(rt_t != S5_SCHED_INVALID_HANDLE);
+    assert(s5_sched_post_deferred(500u, S5_SCHED_PRIO_LOW, sched_rt_plugin_job, 0) == S5_OK);
+
+    /* P2-8: Cross-plugin owner isolation on del_timer / set_timer_enabled + 24-slot capacity */
+    s5_sched_set_loading_owner(2);
+    assert(s5_sched_set_timer_enabled(rt_t, 0) == S5_ERR_INVAL);
+    assert(s5_sched_del_timer(rt_t)            == S5_ERR_INVAL);
+    s5_sched_set_loading_owner(5);
+    assert(s5_sched_set_timer_enabled(rt_t, 0) == S5_OK);
+    assert(s5_sched_set_timer_enabled(rt_t, 1) == S5_OK);
+    s5_sched_set_loading_owner(-1);
+    assert(s5_sched_release_owner(5) == 2u); /* Both runtime-registered items reclaimed cleanly! */
+    assert(S5_SCHED_MAX_TIMERS == 24u);
+    for (uint32_t ti = 0u; ti < S5_SCHED_MAX_TIMERS; ++ti) {
+        assert(s5_sched_add_timer(100u, sched_rt_plugin_timer, 0) != S5_SCHED_INVALID_HANDLE);
+    }
+    assert(s5_sched_add_timer(100u, sched_rt_plugin_timer, 0) == S5_SCHED_INVALID_HANDLE);
+    assert(s5_sched_release_owner(5) == S5_SCHED_MAX_TIMERS);
+    mock_pc_owners_reset();
+    s5_sched_shutdown();
+
+    /* P2-11: s5_log_str caps single write length to 256 B under IRQ spinlock */
+    {
+        char big[400];
+        memset(big, 'Z', sizeof(big) - 1u);
+        big[sizeof(big) - 1u] = '\0';
+        uint32_t seq0 = 0u, seq1 = 0u;
+        char before[4096], after[4096];
+        uint32_t n0 = s5_log_read_linear(before, sizeof(before), &seq0);
+        s5_log_str(big);
+        uint32_t n1 = s5_log_read_linear(after, sizeof(after), &seq1);
+        assert(seq1 == seq0 + 1u);
+        assert(n1 >= n0 && (n1 - n0) <= 256u);
+    }
+
+    /* 3. Verify ABI v3 Service Registry (Core protection, peer isolation, consumer borrow guard) */
+    s5_service_init();
+    static const int k_core_svc = 42;
+    static const int k_plg_svc  = 99;
+    static const int k_rt_svc   = 77;
+    assert(s5_service_register(S5_SVC_SYS, 1u, &k_core_svc) == S5_OK);
+    assert(s5_service_register(S5_SVC_SYS, 1u, &k_plg_svc)  == S5_ERR_BUSY); /* dup rejected */
+    assert(s5_service_query(S5_SVC_SYS, 1u) == &k_core_svc);
+    assert(s5_service_query(S5_SVC_SYS, 2u) == 0); /* min_version gate */
+    s5_service_set_loading_owner(2);
+    assert(s5_service_unregister(S5_SVC_SYS) == S5_ERR_INVAL); /* plugin cannot remove Core svc */
+    assert(s5_service_register(0x314D5544u, 2u, &k_plg_svc) == S5_OK);
+    assert(s5_service_query(0x314D5544u, 2u) == &k_plg_svc);
+    assert(s5_service_has_consumers(2) == 0u); /* self-query does not block own unload */
+
+    /* P1-2: Plugin 3 queries Plugin 2's service -> cannot unregister it, and blocks Plugin 2 unload! */
+    s5_service_set_loading_owner(3);
+    assert(s5_service_unregister(S5_SVC_SYS)  == S5_ERR_INVAL); /* cannot remove Core svc */
+    assert(s5_service_unregister(0x314D5544u) == S5_ERR_INVAL); /* cannot remove Plugin 2's svc */
+    assert(s5_service_query(0x314D5544u, 2u)  == &k_plg_svc);
+    assert(s5_service_has_consumers(2) == (1u << 3));
+
+    /* Plugin 2 cannot unregister OR atomic-try-release while Plugin 3 holds a borrowed vtable pointer */
+    s5_service_set_loading_owner(2);
+    assert(s5_service_unregister(0x314D5544u) == S5_ERR_BUSY);
+    assert(s5_service_try_release_owner(2)    == S5_ERR_BUSY);
+    assert(s5_service_query(0x314D5544u, 2u)  == &k_plg_svc); /* Still intact after BUSY! */
+
+    /* Unloading consumer Plugin 3 clears its borrow bit -> Plugin 2 atomic try-release succeeds */
+    s5_service_release_consumer(3);
+    assert(s5_service_has_consumers(2) == 0u);
+
+    /* Runtime PC-based service registration (when s_svc_loading_owner == -1) still tracks owner */
+    s5_service_set_loading_owner(-1);
+    mock_pc_owners_reset();
+    mock_pc_owner_add((uintptr_t)&k_rt_svc, 4);
+    assert(s5_service_register(0x324D5544u, 1u, &k_rt_svc) == S5_OK);
+    assert(s5_service_count() == 3u);
+    assert(s5_service_release_owner(4) == 1u);
+    assert(s5_service_query(0x324D5544u, 1u) == 0);
+    mock_pc_owners_reset();
+
+    assert(s5_service_count() == 2u);
+    assert(s5_service_try_release_owner(2) == S5_OK);
+    assert(s5_service_query(0x314D5544u, 1u) == 0);
+    assert(s5_service_query(S5_SVC_SYS, 1u) == &k_core_svc);
+    s5_service_set_loading_owner(-1);
+    s5_service_shutdown();
+
+    /* 4. Verify UI hybrid inline->heap promotion (>16 pages & >32 items -> up to 64/512) & KV 240+ entries */
+    s5_heap_init();
+    s5_ui_init();
+    s5_ui_set_loading_owner(1);
+    S5UiHandle last_pg = S5_UI_INVALID_HANDLE;
+    for (uint32_t p = 0u; p < 24u; ++p) {
+        last_pg = s5_ui_add_l1_tab("Tab", 0x54414200u + p);
+        assert(last_pg >= 0);
+    }
+    assert(g_ui_state.page_count == 25u); /* root + 24 promoted pages */
+    for (uint32_t it = 0u; it < 280u; ++it) {
+        S5UiItemSpec sp;
+        memset(&sp, 0, sizeof(sp));
+        sp.plugin_fourcc = 0x54414200u;
+        sp.item_id = (uint16_t)(it + 1u);
+        sp.kind = S5_UI_INFO;
+        sp.label = "Item";
+        assert(s5_ui_register_item(last_pg, &sp) >= 0);
+    }
+    assert(g_ui_state.total_item_count == 280u);
+    assert(g_ui_state.item_count == 255u); /* saturated legacy uint8_t mirror */
+    s5_ui_rollback_owner(1);
+    assert(g_ui_state.page_count == 1u && g_ui_state.total_item_count == 0u && g_ui_state.item_count == 0u);
+    s5_ui_shutdown();
+
+    vsd_reset();
+    s5_kv_init(0u);
+    S5KvHandle kh = s5_kv_open_internal("scale_mod", 1u);
+    assert(kh != S5_KV_INVALID_HANDLE);
+    for (uint32_t e = 0u; e < 240u; ++e) {
+        char k[16];
+        snprintf(k, sizeof(k), "k_%u", e);
+        assert(s5_kv_set_i32(kh, k, (int32_t)(e * 7u)) == S5_KV_OK);
+    }
+    assert(g_kv_state.entry_count == 240u);
+    int32_t kv_v = 0;
+    assert(s5_kv_get_i32(kh, "k_239", &kv_v) == S5_KV_OK && kv_v == (int32_t)(239u * 7u));
+    s5_kv_shutdown();
+    s5_heap_shutdown();
+}
+
+static void test_fs_v2_ops(void) {
+    vsd_reset();
+    static const uint8_t payload[12] = "HELLO_FS_V2";
+    assert(s5_file_write_all("A:\\MODS\\TMP.BIN", payload, 12u) == S5_OK);
+    assert(s5_file_exists("A:\\MODS\\TMP.BIN") == 1);
+    assert(s5_file_exists("A:\\MODS\\NOPE.BIN") == 0);
+    assert(s5_file_exists("A:\\MODS\\TOOLONGNAME.BIN") == 0);
+    assert(s5_dir_exists("A:\\MODS") == 1);
+    assert(s5_dir_exists("A:\\NOPE") == 0);
+
+    uint32_t fd = 0u;
+    uint64_t sz64 = 0u;
+    assert(s5_file_open("A:\\MODS\\TMP.BIN", S5_FOPEN_READ, &fd) == S5_OK);
+    assert(s5_file_size64(fd, &sz64) == S5_OK && sz64 == 12u);
+    s5_file_stream_close(fd);
+
+    /* Unlink enforces 8.3 & MC801E.UPD safety firewall */
+    assert(s5_file_unlink("A:\\MC801E.UPD") == S5_ERR_INVAL);
+    assert(s5_file_unlink("A:\\TOOLONGFILE.BIN") == S5_ERR_INVAL);
+    assert(s5_file_unlink("A:\\MODS\\TMP.BIN") == S5_OK);
+    assert(s5_file_exists("A:\\MODS\\TMP.BIN") == 0);
+}
+
+static void test_gl_lookup(void) {
+    /* Synthetic firmware string pool + symbol table covering valid, OOB, and Thumb-bit cases */
+    uint8_t img[256];
+    memset(img, 0, sizeof(img));
+    const uint32_t base = S5_FW_PROG_VA_LO;
+    memcpy(img + 0x10, "eglSwapBuffers", 15u);
+    memcpy(img + 0x30, "vgDrawPath", 11u);
+    memcpy(img + 0x50, "glDrawArrays", 13u);
+    /* Non-NUL-terminated string touching exact end of image (ASan bounds check!) */
+    memcpy(img + sizeof(img) - 4u, "glXX", 4u);
+
+    const S5FwGlSymEntry tbl[6] = {
+        { 0x00000000u,  base + 0xA0u },         /* OOB name_va -> skipped */
+        { base + 0x10u, 0x09000000u  },         /* OOB fn_va   -> skipped */
+        { base + (uint32_t)(sizeof(img) - 4u), base + 0xC0u }, /* unterminated EOF -> must not match or OOB read */
+        { base + 0x10u, base + 0x80u },         /* even fn_va  -> Thumb bit 0 set */
+        { base + 0x30u, base + 0x91u },         /* odd fn_va   -> preserved */
+        { base + 0x50u, base + 0xB4u },
+    };
+    assert(s5_gl_lookup_in_image(tbl, tbl + 6, img, base, sizeof(img), NULL) == 0u);
+    assert(s5_gl_lookup_in_image(tbl, tbl + 6, img, base, sizeof(img), "") == 0u);
+    assert(s5_gl_lookup_in_image(tbl, tbl + 6, img, base, sizeof(img), "missingSym") == 0u);
+    assert(s5_gl_lookup_in_image(tbl, tbl + 6, img, base, sizeof(img), "glXX") == 0u);
+    assert(s5_gl_lookup_in_image(tbl, tbl + 6, img, base, sizeof(img), "eglSwapBuffers") == (uintptr_t)(base + 0x81u));
+    assert(s5_gl_lookup_in_image(tbl, tbl + 6, img, base, sizeof(img), "vgDrawPath")     == (uintptr_t)(base + 0x91u));
+    assert(s5_gl_lookup_in_image(tbl, tbl + 6, img, base, sizeof(img), "glDrawArrays")   == (uintptr_t)(base + 0xB5u));
+}
+
+static void test_burst_logic(void) {
+    /* 1. Override decision matrix & strict passthrough guards */
+    assert(burst_compute_used_vd(4u, BURST_MODE_STOCK, 1u, 0u, 1u, 0u) == 4u);
+    assert(burst_compute_used_vd(4u, BURST_MODE_0VD,   1u, 0u, 1u, 0u) == 0u);
+    assert(burst_compute_used_vd(4u, BURST_MODE_1VD,   1u, 0u, 1u, 0u) == 1u);
+    assert(burst_compute_used_vd(4u, BURST_MODE_2VD,   1u, 0u, 1u, 0u) == 2u);
+    assert(burst_compute_used_vd(0u, BURST_MODE_2VD,   1u, 0u, 1u, 0u) == 0u); /* never raises orig_vd */
+    assert(burst_compute_used_vd(1u, BURST_MODE_2VD,   1u, 0u, 1u, 0u) == 1u);
+    assert(burst_compute_used_vd(1u, BURST_MODE_0VD,   0u, 0u, 1u, 0u) == 1u); /* M-SH passthrough */
+    assert(burst_compute_used_vd(4u, BURST_MODE_0VD,   1u, 1u, 1u, 0u) == 4u); /* AFC passthrough */
+    assert(burst_compute_used_vd(6u, BURST_MODE_0VD,   1u, 0u, 0u, 0u) == 6u); /* Burst-M/L passthrough */
+    assert(burst_compute_used_vd(4u, BURST_MODE_0VD,   1u, 0u, 1u, 1u) == 4u); /* deinited passthrough */
+
+    /* 2. delta_us: SP804 normal, 32-bit wrap, glitch fallback, tick fallback, clamp */
+    uint8_t hw_used = 0u;
+    /* 84000 us * 1.6875 MHz = 141750 ticks */
+    uint32_t dt = burst_delta_us(1000u, 500000u, 1u, 1084u, 500000u - 141750u, 1u, &hw_used);
+    assert(hw_used == 1u && dt == 84000u);
+    /* 32-bit down-counter wraparound: raw0=100, raw1=100 - 141750 mod 2^32 */
+    dt = burst_delta_us(2000u, 100u, 1u, 2084u, (uint32_t)(100u - 141750u), 1u, &hw_used);
+    assert(hw_used == 1u && dt == 84000u);
+    /* SP804 reload glitch (> 20 ms disagreement with d_ms=10ms -> fallback to tick) */
+    dt = burst_delta_us(3000u, 1000000u, 1u, 3010u, 1000000u - 168750u, 1u, &hw_used);
+    assert(hw_used == 0u && dt == 10000u);
+    /* d_ms >= 2000 uses RTOS tick even when hw=1; clamp > 4000000ms; uint32 ms wrap */
+    dt = burst_delta_us(1000u, 900000u, 1u, 3500u, 100000u, 1u, &hw_used);
+    assert(hw_used == 0u && dt == 2500000u);
+    dt = burst_delta_us(100u, 0u, 0u, 4500100u, 0u, 0u, &hw_used);
+    assert(hw_used == 0u && dt == BURST_MAX_FALLBACK_MS * 1000u);
+    dt = burst_delta_us(0xFFFFFFF0u, 0u, 0u, 0x00000010u, 0u, 0u, &hw_used);
+    assert(hw_used == 0u && dt == 32000u);
+
+    /* 3. Formatting helpers (overflow safety + nearest-hundredth rounding + tiny caps) */
+    char sbuf[32];
+    uint32_t pos = 0u;
+    burst_append_ms_1dec(sbuf, &pos, sizeof(sbuf), 150049u);
+    assert(strcmp(sbuf, "150.0") == 0);
+    pos = 0u;
+    burst_append_ms_1dec(sbuf, &pos, sizeof(sbuf), 150050u);
+    assert(strcmp(sbuf, "150.1") == 0);
+    pos = 0u;
+    burst_append_ms_1dec(sbuf, &pos, sizeof(sbuf), 0xFFFFFFFFu); /* no wraparound UB */
+    assert(strcmp(sbuf, "4294967.2") == 0 || strcmp(sbuf, "4294967.3") == 0);
+
+    pos = 0u;
+    burst_append_fps_2dec(sbuf, &pos, sizeof(sbuf), 0u);
+    assert(strcmp(sbuf, "0.00") == 0);
+    pos = 0u;
+    burst_append_fps_2dec(sbuf, &pos, sizeof(sbuf), 150000u);
+    assert(strcmp(sbuf, "6.67") == 0);
+    pos = 0u;
+    burst_append_fps_2dec(sbuf, &pos, sizeof(sbuf), 84000u);
+    assert(strcmp(sbuf, "11.90") == 0);
+    pos = 0u;
+    burst_append_fps_2dec(sbuf, &pos, sizeof(sbuf), 50000000u);
+    assert(strcmp(sbuf, "0.02") == 0);
+    pos = 0u;
+    burst_append_fps_2dec(sbuf, &pos, sizeof(sbuf), 0xFFFFFFFFu);
+    assert(strcmp(sbuf, "0.00") == 0);
+
+    char tiny[4] = { 'X', 'X', 'X', 'X' };
+    assert(burst_format_log(NULL, 0, tiny, sizeof(tiny)) == 0u);
+    BurstSession dummy;
+    s5_memzero(&dummy, (uint32_t)sizeof(dummy));
+    burst_format_session_summary(&dummy, tiny, sizeof(tiny));
+    assert(tiny[3] == '\0' || strlen(tiny) < sizeof(tiny));
+
+    /* 4. Session & frame state machine: unshot reuse, gap split, shot_idx reset, rings, saturation */
+    static BurstState st;
+    burst_state_reset(&st);
+    assert(burst_find_latest_measured_session(&st) == NULL);
+
+    /* Multiple unshot mode dials reuse slot 0 (session_id stays 1) */
+    (void)burst_open_session(&st, BURST_MODE_STOCK, 1u, 0u, 1u, 1u, 4u, 4u);
+    (void)burst_open_session(&st, BURST_MODE_1VD,   1u, 0u, 1u, 1u, 4u, 1u);
+    assert(st.sess_head == 1u);
+    /* Shoot 20 sessions x 5 frames to exercise 16-session ring and 64-frame ring */
+    uint32_t tick_ms = 10000u;
+    for (uint32_t s = 0u; s < 20u; ++s) {
+        uint8_t m = (s == 0u) ? BURST_MODE_STOCK : BURST_MODE_0VD;
+        uint8_t uvd = (s == 0u) ? 4u : 0u;
+        uint32_t wms = (s == 0u) ? 65u : 0u;
+        uint32_t bms = (s == 0u) ? 85u : 84u;
+        (void)burst_open_session(&st, m, 1u, 0u, 1u, 1u, 4u, uvd);
+        for (uint32_t f = 0u; f < 5u; ++f) {
+            if (f > 0u) tick_ms += wms;
+            burst_record_shot_start(&st, tick_ms, 0u, 0u, f, 1u, uvd, m);
+            tick_ms += bms;
+            burst_record_shot_end(&st, tick_ms, 0u, 0u, uvd, uvd);
+        }
+        tick_ms += 4000u;
+    }
+    assert(st.sess_head == 20u && st.total_frames == 100u && st.frame_head == 100u);
+    const BurstSession *latest = burst_find_latest_measured_session(&st);
+    assert(latest != NULL && latest->session_id == 20u && latest->interval_cnt == 4u);
+    assert(latest->sum_dt_us / latest->interval_cnt == 84000u);
+
+    /* Gap > 3000ms without explicit wait_vd call auto-splits session, and shot_idx reset splits too */
+    uint32_t pre_head = st.sess_head;
+    tick_ms += BURST_SESSION_GAP_MS + 10u;
+    burst_record_shot_start(&st, tick_ms, 0u, 0u, 1u, 1u, 0u, BURST_MODE_0VD);
+    assert(st.sess_head == pre_head + 1u);
+    tick_ms += 84u;
+    burst_record_shot_start(&st, tick_ms, 0u, 0u, 0u, 1u, 0u, BURST_MODE_0VD);
+    assert(st.sess_head == pre_head + 2u);
+
+    /* Format full 16-session + 64-frame log and verify no truncation within BURST_LOG_CAP */
+    static char full_log[BURST_LOG_CAP];
+    uint32_t log_len = burst_format_log(&st, BURST_MODE_0VD, full_log, sizeof(full_log));
+    assert(log_len > 1000u && log_len < BURST_LOG_CAP - 1u);
+    assert(strstr(full_log, "S20 mode=1(UNLOCK)") != NULL);
+    assert(strstr(full_log, "avg=84.0ms (11.90fps)") != NULL);
+    assert(strstr(full_log, "S1 ") == NULL); /* earliest 4 evicted cleanly */
+
+    /* Saturation safety: sum_dt_us near UINT32_MAX refuses to wrap and keeps interval_cnt matched */
+    burst_state_reset(&st);
+    (void)burst_open_session(&st, BURST_MODE_0VD, 1u, 0u, 1u, 1u, 4u, 0u);
+    burst_record_shot_start(&st, 100u, 0u, 0u, 0u, 1u, 0u, BURST_MODE_0VD);
+    st.sessions[st.cur_sess_slot].sum_dt_us = 0xFFFFFFF0u;
+    burst_record_shot_start(&st, 200u, 0u, 0u, 1u, 1u, 0u, BURST_MODE_0VD);
+    assert(st.sessions[st.cur_sess_slot].sum_dt_us == 0xFFFFFFF0u);
+    assert(st.sessions[st.cur_sess_slot].interval_cnt == 0u);
+
+    /* Real-HW per-frame wait_vd calls (#0, #1, #2...) stay in one session when params match */
+    burst_state_reset(&st);
+    for (uint32_t f = 0u; f < 4u; ++f) {
+        uint32_t t = 5000u + f * 84u;
+        (void)burst_on_wait_vd(&st, t, f, BURST_MODE_0VD, 1u, 0u, 1u, 1u, 4u, 0u);
+        burst_record_shot_start(&st, t, 0u, 0u, f, 1u, 0u, BURST_MODE_0VD);
+        burst_record_shot_end(&st, t + 38u, 0u, 0u, 0u, 0u);
+    }
+    assert(st.sess_head == 1u);
+    assert(st.sessions[st.cur_sess_slot].frame_cnt == 4u);
+    assert(st.sessions[st.cur_sess_slot].interval_cnt == 3u);
+    assert(st.sessions[st.cur_sess_slot].sum_dt_us / 3u == 84000u);
+    /* New burst (shot_idx == 0) starts a new session */
+    (void)burst_on_wait_vd(&st, 5500u, 0u, BURST_MODE_0VD, 1u, 0u, 1u, 1u, 4u, 0u);
+    assert(st.sess_head == 2u);
+    /* Non-monotonic shot_idx drop (e.g. 3 -> 1) and M-SH (0) -> EFC (2) switch both split session */
+    burst_record_shot_start(&st, 5500u, 0u, 0u, 3u, 0u, 1u, BURST_MODE_0VD);
+    (void)burst_on_wait_vd(&st, 5600u, 1u, BURST_MODE_0VD, 0u, 0u, 1u, 0u, 1u, 1u);
+    assert(st.sess_head == 3u);
+    burst_record_shot_start(&st, 5600u, 0u, 0u, 1u, 0u, 1u, BURST_MODE_0VD);
+    (void)burst_on_wait_vd(&st, 5700u, 2u, BURST_MODE_0VD, 0u, 0u, 1u, 2u, 1u, 1u);
+    assert(st.sess_head == 4u);
+
+    /* Regression: s5_str_append* must not wrap *pos == UINT32_MAX to 0 < cap */
+    char guard_buf[8] = "SAFE";
+    uint32_t wrap_pos = 0xFFFFFFFFu;
+    s5_str_append(guard_buf, &wrap_pos, sizeof(guard_buf), "BOOM");
+    s5_str_append_ch(guard_buf, &wrap_pos, sizeof(guard_buf), '!');
+    s5_str_append_u32(guard_buf, &wrap_pos, sizeof(guard_buf), 123u);
+    s5_str_append_hex(guard_buf, &wrap_pos, sizeof(guard_buf), 0xABu, 2u);
+    assert(wrap_pos == 0xFFFFFFFFu && strcmp(guard_buf, "SAFE") == 0);
+}
+
 int main(void) {
     test_hook_engine();
     test_ui_framework();
     test_kv_service();
     test_net_and_stream_fs();
+    test_fs_v2_ops();
+    test_gl_lookup();
+    test_burst_logic();
     test_devlink_and_ownership();
     test_heap_service();
     test_highres_jpeg_layouts();
@@ -3610,6 +4154,7 @@ int main(void) {
     test_ble_gatt_lumix_lab();
     test_lab_tls_resumption();
     test_lab_gallery_video_and_thumb();
-    printf("[PASS] Tier 1 Host Tests: Hook Engine (19/19, ABC*->AC*->C*, -7, -2) + UI Framework + KV A/B Store + s5_net/s5_bt/ZC + DevLink PTP + Managed DRAM Heap + Photo Pipeline SDK + s5_dir_list + s5_key + BLE GATT (Generic + LUMIX Lab) + LUMIX Lab TLS Resumption & Gallery/Video\n");
+    test_sched_and_sync();
+    printf("[PASS] Tier 1 Host Tests: Hook Engine (19/19, ABC*->AC*->C*, -7, -2) + UI Framework + KV A/B Store + s5_net/s5_bt/ZC + DevLink PTP + Managed DRAM Heap + Photo Pipeline SDK + s5_dir_list + s5_key + s5_sched/s5_sync + BLE GATT (Generic + LUMIX Lab) + LUMIX Lab TLS Resumption & Gallery/Video\n");
     return 0;
 }

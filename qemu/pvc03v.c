@@ -2754,10 +2754,10 @@ static uint64_t pvc03v_adc_read(void *opaque, hwaddr offset, unsigned size)
                 v = 300;
             }
         } else if (ctx->block == 1 && ch == 6) {
-            v = 0x200u; /* PLAY / LVF ladder idle (neutral 512) */
-            if (s->key_state & 0x00000040u) {        /* PLAY    -> raw 0x20000 */
+            v = 0x200u; /* DISP / DELETE(BACK) 3-pos ADC ladder idle (neutral 512) */
+            if (s->key_state & 0x00000040u) {        /* DISP        -> raw 0x20000 (<= 341) */
                 v = 0;
-            } else if (s->key_state & 0x00008000u) { /* LCD_EVF -> raw 0x10000 */
+            } else if (s->key_state & 0x00008000u) { /* DELETE/BACK -> raw 0x10000 (>= 682) */
                 v = 850;
             }
         } else if (ctx->block == 2 && ch == 0) {
@@ -3433,15 +3433,15 @@ static uint32_t pvc03v_key_bit(QKeyCode q)
     case Q_KEY_CODE_RET:
     case Q_KEY_CODE_KP_ENTER: return 0x00000020; /* CENTER */
     case Q_KEY_CODE_ESC:     return 0x00004000; /* Q_MENU */
-    case Q_KEY_CODE_SPC:     return 0x00000800; /* SHUTTER_FULL */
-    case Q_KEY_CODE_TAB:     return 0x00000400; /* MOVIE / AF-ON */
-    case Q_KEY_CODE_A:       return 0x00000200; /* SHUTTER_HALF */
-    case Q_KEY_CODE_D:       return 0x00000080; /* DISPLAY / PLAY */
-    case Q_KEY_CODE_P:       return 0x00000040; /* PLAY (ADC) */
+    case Q_KEY_CODE_SPC:     return 0x00000800; /* SHUTTER_FULL (legacy bit) */
+    case Q_KEY_CODE_TAB:     return 0x00000400; /* AF-ON (0x7F080420 active-low) */
+    case Q_KEY_CODE_A:       return 0x00000200; /* SHUTTER_FULL (0x7F081038 active-low) */
+    case Q_KEY_CODE_D:       return 0x00000080; /* PLAY (0x7F080050 active-low) */
+    case Q_KEY_CODE_P:       return 0x00000040; /* DISP (ADC Block 1 ch6 <= 341) */
     case Q_KEY_CODE_F:       return 0x00002000; /* AF_AE_LOCK */
     case Q_KEY_CODE_BACKSPACE:
-    case Q_KEY_CODE_DELETE:  return 0x00000100; /* DELETE / BACK */
-    case Q_KEY_CODE_E:       return 0x00008000; /* LCD_EVF */
+    case Q_KEY_CODE_DELETE:  return 0x00000100; /* SHUTTER_HALF (0x7F08103C active-high) */
+    case Q_KEY_CODE_E:       return 0x00008000; /* DELETE/BACK (ADC Block 1 ch6 >= 682) */
     case Q_KEY_CODE_I:       return 0x01000000; /* ISO */
     case Q_KEY_CODE_F1:      return 0x00100000; /* Fn1 */
     case Q_KEY_CODE_F5:      return 0x00800000; /* Fn5 */
@@ -5021,23 +5021,23 @@ static void pvc03v_init(MachineState *machine)
             bool active_high;
             const char *name;
         } btn_pads[PVC03V_BTN_GPIO_COUNT] = {
-            /* Exact hardware GPIO -> raw -> cooked -> UI-event mapping:
-             *   0x7F082814 (raw 0x08000) -> cooked 0x00010 -> evt 7 MENU/SET (ENTER)
-             *   0x7F080050 (raw 0x00400) -> cooked 0x00020 -> evt 8 DISP
-             *   0x7F08106C (raw 0x00800) -> cooked 0x04000 -> evt 0x19 Q_MENU
-             *   0x7F08103C (raw 0x00001) -> cooked 0x00100 -> evt 0 DELETE/BACK
-             *   0x7F081038 (raw 0x00002) -> cooked 0x00200 -> evt 1 SHUTTER_HALF
-             *   0x7F080420 (raw 0x02000) -> cooked 0x00400 -> MOVIE
-             *   0x7F08101C (raw 0x00080) -> cooked 0x01000000 KEY_ISO
-             *   0x7F081018 (raw 0x00100) -> cooked 0x00800000 KEY_FUNCTION_5
-             *   0x7F082C3C (raw 0x80000) -> cooked 0x00100000 KEY_FUNCTION_1
+            /* Verified real DC-S5 hardware GPIO -> raw -> cooked mapping:
+             *   0x7F082814 (active-low,  raw 0x08000) -> MENU/SET (KEY_CENTER)
+             *   0x7F080050 (active-low,  raw 0x00400) -> PLAY
+             *   0x7F08106C (active-low,  raw 0x00800) -> Q_MENU
+             *   0x7F08103C (active-high, raw 0x00001) -> SHUTTER_HALF
+             *   0x7F081038 (active-low,  raw 0x00002) -> SHUTTER_FULL
+             *   0x7F080420 (active-low,  raw 0x02000) -> AF-ON
+             *   0x7F08101C (active-low,  raw 0x00080) -> KEY_ISO
+             *   0x7F081018 (active-low,  raw 0x00100) -> KEY_FUNCTION_5
+             *   0x7F082C3C (active-low,  raw 0x80000) -> KEY_FUNCTION_1
              *   0x7F08104C (idle pull-up) */
-            { 0x7F080050ULL, 0x00000080u, false, "pvc03v.gpio_disp" },
+            { 0x7F080050ULL, 0x00000080u, false, "pvc03v.gpio_play" },
             { 0x7F08106CULL, 0x00004000u, false, "pvc03v.gpio_qmenu" },
             { 0x7F082814ULL, 0x00000020u, false, "pvc03v.gpio_center" },
-            { 0x7F08103CULL, 0x00000100u, true,  "pvc03v.gpio_del" },
-            { 0x7F081038ULL, 0x00000200u, false, "pvc03v.gpio_shalf" },
-            { 0x7F080420ULL, 0x00000400u, false, "pvc03v.gpio_movie" },
+            { 0x7F08103CULL, 0x00000100u, true,  "pvc03v.gpio_shalf" },
+            { 0x7F081038ULL, 0x00000200u, false, "pvc03v.gpio_sfull" },
+            { 0x7F080420ULL, 0x00000400u, false, "pvc03v.gpio_afon" },
             { 0x7F08101CULL, 0x01000000u, false, "pvc03v.gpio_iso" },
             { 0x7F081018ULL, 0x00800000u, false, "pvc03v.gpio_fn5" },
             { 0x7F082C3CULL, 0x00100000u, false, "pvc03v.gpio_fn1" },

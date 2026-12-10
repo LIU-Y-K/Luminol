@@ -8,7 +8,7 @@
  *                   or trusted local dev LAN — never expose to untrusted networks)
  *       Auth      : constant-time token (default "lumixs5", optional A:\SSH.CFG override)
  *                   with global cross-session backoff lockout on repeated failures
- *   - Commands  : status, reboot, ls, get_file, send_file, crc32, mem_read/dump/find/snap/diff,
+ *   - Commands  : status, reboot, get_file, send_file, rm, stat, crc32, mem_read/dump/find/snap/diff,
  *                 patch/poke (49-redline guarded), trace_*, watch_*, call, udp_echo, bt_*, log
  *   - Control Center UI: L1 tab "网络调试" (GB2312 L1 + ASCII -> 0B font bloat)
  */
@@ -43,11 +43,11 @@ static int32_t   s_listener_id  = -1;
 static uint8_t   s_net_held     = 0u; /* Tracks this plugin's refcount hold on s5_net */
 static uint8_t   s_srv_inited   = 0u;
 static uint8_t   s_custom_pass  = 0u;
-static char      s_cfg_pass[32];
-static SshServer s_ssh_srv;
+static char       s_cfg_pass[32];
+static SshServer *s_ssh_srv     = 0; /* Lazily allocated via Core s5_heap only when enabled (0 B when OFF!) */
 
 /* ============================================================================
- * Helpers (Zero-libc, Zero-FPU, stack-bounded)
+ * Helpers (Zero-libc, stack-bounded)
  * ============================================================================ */
 
 static void netssh_append_str(char *buf, uint32_t *pos, uint32_t cap, const char *s) {
@@ -176,16 +176,17 @@ static int be_exec_ext(void *ctx, SshServer *srv, const char *verb, const char *
 
 static void netssh_on_accept(void *ctx, int32_t lid, int32_t cid, uint32_t ip, uint16_t port) {
     (void)ctx; (void)lid; (void)ip; (void)port;
-    ssh_server_on_accept(&s_ssh_srv, cid);
+    if (!s_ssh_srv) return;
+    ssh_server_on_accept(s_ssh_srv, cid);
     s_api->ui_invalidate();
 }
 
 static void netssh_on_event(void *ctx, int32_t cid, uint32_t ev, const uint8_t *data, uint32_t len) {
     (void)ctx;
     if (ev == S5_NET_EV_DATA) {
-        ssh_server_on_data(&s_ssh_srv, cid, data, len);
+        if (s_ssh_srv) ssh_server_on_data(s_ssh_srv, cid, data, len);
     } else if (ev == S5_NET_EV_CLOSED) {
-        ssh_server_on_close(&s_ssh_srv, cid);
+        if (s_ssh_srv) ssh_server_on_close(s_ssh_srv, cid);
         if (s_net_enable && s_api && s_api->net_is_enabled && !s_api->net_is_enabled()) {
             /* Core s5_net auto-fuse tripped on plain DEVKIT_BASE: cleanly revert local state */
             s5_ssh_bt_deinit(s_api);
@@ -196,7 +197,7 @@ static void netssh_on_event(void *ctx, int32_t cid, uint32_t ev, const uint8_t *
         s_api->ui_invalidate();
     } else if (ev == S5_NET_EV_TICK) {
         s5_ssh_watch_tick();
-        ssh_server_tick(&s_ssh_srv);
+        if (s_ssh_srv) ssh_server_tick(s_ssh_srv);
     }
 }
 
@@ -205,8 +206,8 @@ static void netssh_on_event(void *ctx, int32_t cid, uint32_t ev, const uint8_t *
  * ============================================================================ */
 
 static void netssh_stop_listener(void) {
-    if (s_ssh_srv.sess.active) {
-        ssh_abort_session(&s_ssh_srv);
+    if (s_ssh_srv && s_ssh_srv->sess.active) {
+        ssh_abort_session(s_ssh_srv);
     }
     if (s_listener_id >= 0) {
         (void)s_api->net_tcp_unlisten(s_listener_id);
@@ -214,16 +215,32 @@ static void netssh_stop_listener(void) {
     }
 }
 
+static void netssh_free_srv(void) {
+    if (s_ssh_srv && s_api && s_api->heap_free) {
+        s_api->heap_free(s_ssh_srv);
+        s_ssh_srv = 0;
+    }
+    s_srv_inited = 0u;
+}
+
 static int netssh_apply_state(void) {
     if (!s_net_enable) {
         s5_ssh_debug_cleanup(s_api);
         netssh_stop_listener();
-        s_srv_inited = 0u; /* Reload A:\SSH.CFG cleanly on next enable */
+        netssh_free_srv(); /* Release ~16.6 KiB heap & reload A:\SSH.CFG cleanly on next enable */
         if (s_net_held) {
             s_net_held = 0u;
             (void)s_api->net_set_enabled(0);
         }
         return S5_NET_OK;
+    }
+    if (!s_ssh_srv) {
+        if (!s_api || !s_api->heap_alloc)
+            return -1;
+        s_ssh_srv = (SshServer *)s_api->heap_alloc((uint32_t)sizeof(SshServer), 64u);
+        if (!s_ssh_srv)
+            return -1;
+        memset(s_ssh_srv, 0, sizeof(SshServer));
     }
     if (!s_srv_inited) {
         netssh_load_cfg_pass();
@@ -232,13 +249,15 @@ static int netssh_apply_state(void) {
             be_file_open, be_file_read, be_file_write, be_file_close,
             be_on_reboot, be_log_str, be_exec_ext
         };
-        ssh_server_init(&s_ssh_srv, &be, s_cfg_pass);
+        ssh_server_init(s_ssh_srv, &be, s_cfg_pass);
         s_srv_inited = 1u;
     }
     if (!s_net_held) {
         int nrc = s_api->net_set_enabled(1);
-        if (nrc != S5_NET_OK)
+        if (nrc != S5_NET_OK) {
+            netssh_free_srv();
             return nrc;
+        }
         s_net_held = 1u;
     }
     if (s_net_held) {
@@ -369,9 +388,9 @@ static void ui_fmt_stats(void *ctx, char *buf, uint32_t cap) {
     uint32_t pos = 0u;
     netssh_append_str(buf, &pos, cap, s_custom_pass ? "自定义口令" : "默认口令");
     netssh_append_str(buf, &pos, cap, " 会话:");
-    netssh_append_u32(buf, &pos, cap, s_ssh_srv.total_sessions);
+    netssh_append_u32(buf, &pos, cap, s_ssh_srv ? s_ssh_srv->total_sessions : 0u);
     netssh_append_str(buf, &pos, cap, " 命令:");
-    netssh_append_u32(buf, &pos, cap, s_ssh_srv.cmd_count);
+    netssh_append_u32(buf, &pos, cap, s_ssh_srv ? s_ssh_srv->cmd_count : 0u);
 }
 
 static void ui_reboot_dlg_cb(void *ctx, int32_t btn) {
@@ -404,6 +423,7 @@ static void netssh_deinit(void) {
     (void)cmd_undo_all_patches(s_api);
     s5_ssh_debug_cleanup(s_api);
     netssh_stop_listener();
+    netssh_free_srv();
     s5_ssh_bt_deinit(s_api);
     if (s_net_held) {
         s_net_held = 0u;
@@ -411,18 +431,20 @@ static void netssh_deinit(void) {
     }
 }
 
-__attribute__((section(".text.s5_plugin_init")))
-int s5_plugin_init(const S5CoreApi *api) {
-    if (!api || api->abi_major != S5_PLUGIN_ABI_MAJOR || api->struct_size < sizeof(S5CoreApi))
+static S5CoreApi s_api_store;
+
+static int netssh_on_register(const S5PluginCtx *ctx) {
+    if (s5_plugin_bind_api(ctx, &s_api_store) != 0)
         return -1;
+    const S5CoreApi *api = &s_api_store;
     s_api = api;
     s_listener_id = -1;
     s_net_held    = 0u;
     s_srv_inited  = 0u;
+    s_ssh_srv     = 0;
     s_net_enable  = 0;
     s_ssh_enable  = 1;
     s_ssh_port    = SSH_DEFAULT_PORT;
-    if (api->register_deinit) (void)api->register_deinit(netssh_deinit);
 
     /* Load persisted settings from KV (zero crypto/hostkey overhead) */
     s_kv = api->kv_open_self();
@@ -487,4 +509,24 @@ int s5_plugin_init(const S5CoreApi *api) {
     api->trace_push('N');
     api->log_str("[netssh] init ok\n");
     return 0;
+}
+
+static void netssh_deinit_v3(const S5PluginCtx *ctx, s5_deinit_reason_t reason) {
+    (void)ctx; (void)reason;
+    netssh_deinit();
+}
+
+static const S5PluginDesc g_netssh_desc = {
+    .magic           = S5_PLUGIN_DESC_MAGIC,
+    .abi_major       = S5_PLUGIN_ABI_MAJOR,
+    .name            = "netssh",
+    .flags           = S5_PLG_FLAG_NONE,
+    .on_register     = netssh_on_register,
+    .on_config_ready = 0,
+    .on_deinit       = netssh_deinit_v3,
+};
+
+__attribute__((section(".text.s5_plugin_entry")))
+const S5PluginDesc *s5_plugin_entry(void) {
+    return &g_netssh_desc;
 }

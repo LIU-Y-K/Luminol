@@ -3,7 +3,7 @@
 
 /* ============================================================================
  * Panasonic Lumix DC-S5 (MC801 V2.9) Public Photo Processing Pipeline SDK (v2)
- * Header-only, freestanding, Zero-FPU, Zero-libc, -mno-unaligned-access safe.
+ * Header-only, freestanding, Zero-libc, -mno-unaligned-access safe.
  * Compiles cleanly for both ARMv7-A (.s5p plugins) and host tests (-DS5_HOST_TEST).
  *
  * Plan-Once / Execute-Tight architecture (0% overhead inside NEON/SMP pixel loops):
@@ -26,7 +26,7 @@
  *      - Single-DSB batched 4-point FNV-1a row-0 fingerprint distinguishes reused DRAM
  *        pool frames from retries.
  *
- * See docs/PHOTO_PIPELINE_GUIDE.md for full firmware evidence and design patterns.
+ * See docs/guides/photo-pipeline.md for full firmware evidence and design patterns.
  * ============================================================================ */
 
 #include <stdint.h>

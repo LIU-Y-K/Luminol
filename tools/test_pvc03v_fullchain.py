@@ -125,6 +125,7 @@ def main() -> int:
         uart_log = td_path / "uart.log"
         stderr_log = td_path / "stderr.log"
         ppm_path = td_path / "frame.ppm"
+        audio_wav = td_path / "avio_audio.wav"
 
         env = os.environ.copy()
         env.pop("PVC03V_FLASH_ALLOW_WRITE", None)  # strictly read-only mount
@@ -138,6 +139,10 @@ def main() -> int:
             "PVC03V_SKIP_CONSOLE": "1",
             "PVC03V_SKIP_SVC_WAIT": "1",
             "PVC03V_NAND_LOG_PROGRAM": "1",
+            "PVC03V_DRIVE_DIAL": "670",
+            "PVC03V_BATTERY_ADC": "0x380",
+            "PVC03V_LIVEVIEW_TEST_PATTERN": "1",
+            "PVC03V_AUDIO_CAPTURE": str(audio_wav),
         })
         cmd = [
             str(qemu_bin), "-M", "pvc03v", "-smp", "4",
@@ -172,6 +177,16 @@ def main() -> int:
                     # 2. Verify live DRAM integrity of Safe-Updater v2, Stage-1 & BL triggers
                     _verify_live_dram_anchors(qmp, prog_bytes)
 
+                    # 2b. Verify M3c virtual control panel MMIO (0x7F03E000..0x7F03E010)
+                    ctl_drive = qmp.read_phys_u32(0x7F03E000)
+                    ctl_batt  = qmp.read_phys_u32(0x7F03E008)
+                    ctl_aux   = qmp.read_phys_u32(0x7F03E00C)
+                    ctl_flags = qmp.read_phys_u32(0x7F03E010)
+                    assert ctl_drive == 670, f"Expected ctl_drive_dial=670 (Single), got {ctl_drive}"
+                    assert ctl_batt == 0x380, f"Expected ctl_battery=0x380, got 0x{ctl_batt:X}"
+                    assert ctl_aux == 0x3FF, f"Expected ctl_aux=0x3FF, got 0x{ctl_aux:X}"
+                    assert ctl_flags == 0, f"Expected ctl_flags=0, got 0x{ctl_flags:X}"
+
                     # 3. Deterministic hardware key input: press MENU/SET ('ret') on
                     #    "Please set the time zone" -> enters World Time Zone map (>100k px diff).
                     #    Hardware key poller 0x06544974 runs ~4 Hz under TCG and requires 3 consecutive
@@ -201,18 +216,27 @@ def main() -> int:
                     proc.kill()
                     proc.wait()
 
-        # 4. Audit NAND write trace (0 PROGRAM)
+        # 4. Audit NAND write trace (0 PROGRAM) & optional AVIO audio capture header
         err_txt = stderr_log.read_text(encoding="utf-8", errors="replace")
         prog_hits = [ln for ln in err_txt.splitlines() if "PROGRAM page=" in ln]
         assert len(prog_hits) == 0, f"Unexpected NAND PROGRAM during full-chain boot: {prog_hits[:5]}"
+        wav_files = sorted(td_path.glob("avio_audio*.wav"))
+        wav_bytes = 0
+        for wf in wav_files:
+            raw_w = wf.read_bytes()
+            assert len(raw_w) >= 44 and raw_w[:4] == b"RIFF" and raw_w[8:12] == b"WAVE", (
+                f"Invalid captured AVIO WAV file {wf.name}: len={len(raw_w)}"
+            )
+            wav_bytes += len(raw_w)
 
     dt = time.perf_counter() - t0
     cache_tag = "cached" if finfo["cached"] else "built"
     print(
         f"[PASS] L3 pvc03v Full-Chain Boot ({dt:.1f}s, flash={cache_tag}): "
         f"960x640 UI ready in {boot_s:.1f}s (bright={boot_bright}), "
-        f"live DRAM anchors {len(LIVE_DRAM_ANCHORS)}/{len(LIVE_DRAM_ANCHORS)} intact, MENU/SET transition diff={diff_px:,} px, "
-        f"NAND PROGRAM=0 -> {args.out_png}"
+        f"live DRAM anchors {len(LIVE_DRAM_ANCHORS)}/{len(LIVE_DRAM_ANCHORS)} intact, "
+        f"CTL 0x7F03E000 OK (drive=670, batt=0x380), MENU/SET transition diff={diff_px:,} px, "
+        f"AVIO WAV={len(wav_files)} ({wav_bytes} B), NAND PROGRAM=0 -> {args.out_png}"
     )
     return 0
 
