@@ -4,7 +4,7 @@
 
 ## S5 Unlocker
 
-本仓库的 `plugins/nroff_inc/nroff_core.h`（以及由此构建的 `nroff.s5p` 和合并版 `v_patch.s5p`）使用 S5 Unlocker 公开的 S5 V2.90 `PB2.tables.CINEMA_U16` 地址/值表，共 6 个站点、12 个半字；Luminol 侧的实现代码为独立重写。
+本仓库的 `plugins/nroff_inc/nroff_core.h`（以及由此构建的 `v_patch.s5p`）使用 S5 Unlocker 公开的 S5 V2.90 `PB2.tables.CINEMA_U16` 地址/值表，共 6 个站点、12 个半字；Luminol 侧的实现代码为独立重写。
 
 - 来源：S5 Unlocker v2.3
 - 项目：https://github.com/rileydeacon/s5-unlocker

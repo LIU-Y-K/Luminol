@@ -5,9 +5,9 @@
  * S5 V2.90 video NR/sharpening patch core (shared, header-only)
  *
  * This file is the single source of truth for the 6 sites / 12 halfwords.
- * It is used by the standalone nroff.s5p today, and can be included by a
- * future v_patch build without copying the table or the cache-maintenance
- * code. It contains no UI, no lifecycle and no SD access.
+ * It is included by v_patch.s5p for the optional 0% video NR/sharpening
+ * switch, without copying the table or the cache-maintenance code.
+ * It contains no UI, no lifecycle and no SD access.
  *
  * Source: S5 Unlocker (MIT) PB2.tables.CINEMA_U16, verified against the
  * official MC801 V2.90 03_program.bin. Do not apply to S5M2 or other firmware.
