@@ -1698,9 +1698,13 @@ static void ui_render_panel(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t 
     uint32_t rows_to_draw = (total_items > scroll_top) ? (total_items - scroll_top) : 0u;
     if (rows_to_draw > S5_UI_ROWS_PER_PAGE) rows_to_draw = S5_UI_ROWS_PER_PAGE;
 
-    g_ui_diag.rx = rx;
-    g_ui_diag.rw = rw;
-    g_ui_diag.row_count = (rows_to_draw > S5_UI_DIAG_MAX_ROWS) ? (uint8_t)S5_UI_DIAG_MAX_ROWS : (uint8_t)rows_to_draw;
+    if (S5_LOG_ENABLED()) {
+        g_ui_diag.rx = rx;
+        g_ui_diag.rw = rw;
+        g_ui_diag.row_count = (rows_to_draw > S5_UI_DIAG_MAX_ROWS) ? (uint8_t)S5_UI_DIAG_MAX_ROWS : (uint8_t)rows_to_draw;
+    } else {
+        g_ui_diag.row_count = 0u;
+    }
 
     if (rows_to_draw == 0u) {
         const char *empty_msg = "当前分类暂无项目";
@@ -2027,7 +2031,7 @@ void s5_ui_render_overlay(uint32_t dpy, uint32_t surf) {
     g_ui_diag.mat_img_sy   = mat_img[4];
     g_ui_diag.mat_img_tx   = mat_img[6];
     g_ui_diag.mat_img_ty   = mat_img[7];
-    if (!g_ui_diag.captured) {
+    if (S5_LOG_ENABLED() && !g_ui_diag.captured) {
         g_ui_diag.captured = 1u;
         g_ui_diag.need_flush = 1u;
     }

@@ -280,6 +280,8 @@ static void core_hook_power_off(void) {
     if (__sync_lock_test_and_set(&s_powering_off, 1u) == 0u) {
         uint32_t t0 = s5_sys_tick_ms();
         S5_LOG("[core] pwr_off -> unload for warm-boot reload\n");
+        /* Block SD log flushes BEFORE heap/UI teardown (pure-RAM ring log remains active for [prof] pwr_off=) */
+        s5_log_disable_sd();
         s5_net_prepare_shutdown();
         s5_sched_shutdown_poweroff();
         s5_devlink_shutdown_poweroff();

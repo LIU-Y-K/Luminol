@@ -258,8 +258,9 @@ static uint32_t hook_shot_end(uint32_t arg0, uint32_t arg1) {
         int dbg_on = S5_SYS_LOG_ENABLED(s_sys);
 
         uint32_t cpsr = s5_irq_lock_acquire(&s_lock);
+        uint8_t had_pending = s_state.pending_frame;
         burst_record_shot_end(&s_state, end_ms, end_raw, end_hw, ram_vd, loaded_vd);
-        if (dbg_on && s_state.has_active_sess && s_state.cur_sess_slot < BURST_MAX_SESSIONS) {
+        if (had_pending && dbg_on && s_state.has_active_sess && s_state.cur_sess_slot < BURST_MAX_SESSIONS) {
             const BurstSession *cur = &s_state.sessions[s_state.cur_sess_slot];
             uint32_t ic = cur->interval_cnt;
             /* Log current session at power-of-two milestones (1,2,4,8,16,...) to bound 4 KiB ring usage */

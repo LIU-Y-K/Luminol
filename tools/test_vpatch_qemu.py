@@ -717,9 +717,9 @@ def main() -> None:
             log_ref = vsd_a["A:\\S5_DK.LOG"].decode("ascii", errors="replace")
             assert "br=265M vbv2=258905" in log_ref, f"Bad refreshed unified S5_DK.LOG: {log_ref!r}"
 
-            # Close & persist KV under "v_patch" namespace!
+            # Close & persist KV under "v_patch" namespace (A/B ping-pong from pre-seeded Slot A -> Slot B)!
             key(0x2000)
-            assert "A:\\S5_UD_A.BIN" in vsd_a and b"v_patch" in vsd_a["A:\\S5_UD_A.BIN"]
+            assert "A:\\S5_UD_B.BIN" in vsd_a and b"v_patch" in vsd_a["A:\\S5_UD_B.BIN"]
 
             # Full PAL Support + Strict NTSC/PAL Isolation (at 265M -> PAL clamped to 210M!)
             g.wmem(ADDR_SYS_FREQ_PAL, b"\x01")

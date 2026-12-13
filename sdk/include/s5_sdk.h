@@ -80,6 +80,8 @@ void     s5_log_str(const char *msg);
 /* Flush unified A:\S5_DK.LOG (fallback B:\S5_DK.LOG).
  * Task-context ONLY: acquires heap/FS locks & performs SD I/O; NEVER call from ISR or dram_sleep/POWER_OFF! */
 int      s5_log_flush_sd(void);
+void     s5_log_disable_sd(void);
+void     s5_log_drain_flushes(void);
 void     s5_log_shutdown(void);
 void     s5_log_shutdown_poweroff(void);
 uint32_t s5_log_read_linear(char *dst, uint32_t cap, uint32_t *out_seq);

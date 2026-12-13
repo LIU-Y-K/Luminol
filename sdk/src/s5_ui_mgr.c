@@ -292,6 +292,18 @@ static void ui_release_heap_tables(void) {
     S5UiPageSlot *old_pages = (s_pages_on_heap && s_pages && s_pages != s_pages_inline) ? s_pages : 0;
     S5UiItemSlot *old_items = (s_items_on_heap && s_items && s_items != s_items_inline) ? s_items : 0;
 
+    if (old_pages || old_items) {
+#ifndef S5_HOST_TEST
+        /* Drain in-flight EGL renders & UI callbacks BEFORE shrinking cap / swapping pointers
+         * so concurrent ui_load_pages()/ui_load_items() readers never pair old cap with inline ptr! */
+        for (uint32_t w = 0u; (s5_ui_is_rendering() || s5_ui_is_cb_active()) && w < 200u; w += 2u)
+            s5_yield_ms(2u);
+        /* Safety-first: if a render pass or callback is still active after timeout, skip shrink & free */
+        if (s5_ui_is_rendering() || s5_ui_is_cb_active())
+            return;
+#endif
+    }
+
     /* Shrink capacities FIRST with release barrier, then switch pointers back to static inline tables! */
     s_page_cap      = S5_UI_INLINE_PAGES;
     s_item_cap      = S5_UI_INLINE_ITEMS;
@@ -304,10 +316,9 @@ static void ui_release_heap_tables(void) {
 
     if (old_pages || old_items) {
 #ifndef S5_HOST_TEST
-        /* Drain any in-flight EGL render pass OR UI callback before releasing dynamic backing memory */
+        /* Re-drain after pointer swap before releasing dynamic backing memory */
         for (uint32_t w = 0u; (s5_ui_is_rendering() || s5_ui_is_cb_active()) && w < 200u; w += 2u)
             s5_yield_ms(2u);
-        /* Safety-first: if a render pass or callback is still active after timeout, skip free (benign leak > UAF) */
         if (s5_ui_is_rendering() || s5_ui_is_cb_active())
             return;
 #endif
@@ -2940,6 +2951,7 @@ void s5_ui_install_hooks(void) {
 
 void s5_ui_shutdown(void) {
     s5_log_register_ui_cb(0);
+    s5_log_drain_flushes();
 #ifndef S5_HOST_TEST
     s5_ui_render_shutdown();
 #endif

@@ -8,6 +8,7 @@ static S5TaskMutex   s_fs_io_lock = S5_TASK_MUTEX_INIT;
 static S5IrqSpinlock s_log_lock   = S5_IRQ_SPINLOCK_INIT;
 static S5TryLock     s_log_flush_lock = S5_TRYLOCK_INIT;
 static volatile uint32_t s_log_enabled    = 0u; /* Default OFF: 0 RAM/SD/USB/Net log writes until enabled */
+static volatile uint32_t s_log_sd_disabled = 0u; /* Set to 1 on shutdown / dram_sleep poweroff to block SD flushes */
 static volatile uint32_t s_log_boot_drive = 0u; /* 0 = A:\, 1 = B:\ */
 static s5_log_section_fn s_log_hdr_cb     = 0;
 static s5_log_section_fn s_log_ui_cb      = 0;
@@ -774,6 +775,7 @@ void s5_log_load_cfg(void) {
 }
 
 void s5_log_set_boot_drive(uint32_t drive_idx) {
+    __atomic_store_n(&s_log_sd_disabled, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&s_log_boot_drive, (drive_idx != 0u) ? 1u : 0u, __ATOMIC_RELEASE);
 }
 
@@ -869,10 +871,15 @@ uint32_t s5_log_read_linear(char *dst, uint32_t cap, uint32_t *out_seq) {
 }
 
 int s5_log_flush_sd(void) {
-    if (!s5_log_is_enabled())
+    if (!s5_log_is_enabled() || __atomic_load_n(&s_log_sd_disabled, __ATOMIC_ACQUIRE) != 0u)
         return S5_OK;
     if (!s5_trylock_acquire(&s_log_flush_lock))
         return S5_ERR_BUSY;
+    /* Post-lock Dekker re-check: pairs with s5_log_disable_sd()/s5_log_shutdown() + s5_sync_dmb() */
+    if (!s5_log_is_enabled() || __atomic_load_n(&s_log_sd_disabled, __ATOMIC_ACQUIRE) != 0u) {
+        s5_trylock_release(&s_log_flush_lock);
+        return S5_OK;
+    }
 
     char *buf = (char *)s5_heap_alloc_for_owner(S5_LOG_SD_BUF_CAP, 64u, -1);
     if (!buf) {
@@ -930,17 +937,31 @@ int s5_log_flush_sd(void) {
     return rc;
 }
 
-void s5_log_shutdown(void) {
-    s5_log_set_enabled(0);
-    s5_log_register_header_cb(0);
-    s5_log_register_ui_cb(0);
-    /* Drain any active s5_log_flush_sd() BEFORE s5_heap_shutdown() frees the Bank-0 slab */
+void s5_log_disable_sd(void) {
+    __atomic_store_n(&s_log_sd_disabled, 1u, __ATOMIC_RELEASE);
+    s5_sync_dmb();
+}
+
+void s5_log_drain_flushes(void) {
+    /* Full StoreLoad barrier pairs with s5_trylock_acquire(&s_log_flush_lock) + post-lock re-check */
+    s5_sync_dmb();
     for (uint32_t w = 0u; __atomic_load_n(&s_log_flush_lock.busy, __ATOMIC_ACQUIRE) != 0u && w < 250u; ++w)
         s5_yield_ms(2u);
 }
 
+void s5_log_shutdown(void) {
+    s5_log_disable_sd();
+    s5_log_set_enabled(0);
+    s5_log_register_header_cb(0);
+    s5_log_register_ui_cb(0);
+    /* Drain any active s5_log_flush_sd() BEFORE s5_heap_shutdown() frees the Bank-0 slab */
+    s5_log_drain_flushes();
+}
+
 void s5_log_shutdown_poweroff(void) {
     /* Pure-RAM dram_sleep teardown: 0 sleeps, 0 locks */
+    s5_log_disable_sd();
+    s5_log_set_enabled(0);
     s5_log_register_header_cb(0);
     s5_log_register_ui_cb(0);
 }

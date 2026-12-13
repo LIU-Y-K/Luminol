@@ -1783,7 +1783,7 @@ def main() -> None:
             non_black_px = int(np.sum(np.max(canvas.fb[:, :, :3], axis=2) > 0.1))
             assert non_black_px > 10000, f"Post-sleep render looks black! non_black_px={non_black_px}"
 
-            # 12E: Inject OpenVG error (0x1002 VG_OUT_OF_MEMORY_ERROR) -> MUST be captured & flushed to A:\S5_UI.LOG!
+            # 12E: Inject OpenVG error (0x1002 VG_OUT_OF_MEMORY_ERROR) -> MUST be captured & flushed to unified A:\S5_DK.LOG!
             canvas.vg_err = 0x1002
             run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             u12 = read_ui_state(g, ui_state_addr)

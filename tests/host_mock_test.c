@@ -1542,11 +1542,47 @@ static void test_devlink_and_ownership(void) {
     s5_log_load_cfg();
     assert(g_kv_state.mod_count == 0u && s5_log_is_enabled() == 0);
 
-    /* s5_heap_log_init_status() + s5_log_shutdown() hygiene */
-    s5_heap_log_init_status();
+    /* Non-empty KV without _ui.61445 (pre-v3.2 upgrade) & with _ui.61445=0 must both resolve to OFF */
+    {
+        S5KvHandle mh = s5_kv_open_internal("legacy_p", 0u);
+        assert(mh != S5_KV_INVALID_HANDLE);
+        assert(s5_kv_set_i32(mh, "foo", 42) == S5_KV_OK);
+        assert(s5_kv_flush() == S5_KV_OK);
+        s5_log_set_enabled(1);
+        s5_kv_init(0u);
+        s5_log_load_cfg();
+        assert(s5_log_is_enabled() == 0);
+
+        s5_ui_init();
+        s5_ui_finalize_boot();
+        s5_log_set_enabled(0);
+        assert(s5_ui_cfg_save() >= 0); /* saves _ui.61445 = 0 */
+        s5_log_set_enabled(1);
+        s5_kv_init(0u);
+        s5_log_load_cfg();
+        assert(s5_log_is_enabled() == 0);
+    }
+
+    /* s5_log_disable_sd() blocks SD flush while keeping pure-RAM ring log alive (dram_sleep path);
+     * s5_log_shutdown() and s5_log_shutdown_poweroff() both disable logging & clear callbacks cleanly */
+    vsd_reset();
+    s5_log_set_boot_drive(0u);
+    s5_log_set_enabled(1);
+    s5_log_disable_sd();
+    S5_LOG("[pwr_off_ram] alive\n");
+    assert(s5_log_flush_sd() == S5_OK);
+    assert(!s5_file_exists("A:\\S5_DK.LOG")); /* SD flush blocked during dram_sleep */
+    ln = s5_log_read_linear(log_out, sizeof(log_out) - 1u, &seq);
+    log_out[ln] = '\0';
+    assert(strstr(log_out, "[pwr_off_ram] alive") != 0);
+    s5_log_shutdown_poweroff();
+    assert(s5_log_is_enabled() == 0);
+
+    s5_log_set_boot_drive(0u);
     s5_log_set_enabled(1);
     s5_log_shutdown();
     assert(s5_log_is_enabled() == 0);
+    s5_log_set_boot_drive(0u); /* Re-arm SD logging for DevLink tests below */
 
     /* 3. UI synthetic key injection */
     s5_ui_init();
@@ -1678,7 +1714,13 @@ static void test_devlink_and_ownership(void) {
            v_ptp_resp.param[0] == 5u && v_ptp_resp.param[1] == 1u);
     dl_complete_resp();
 
-    /* LOG_READ (0x9D03) MUST be denied when OFF (and PING.ring_log_seq==0), and succeed when ON */
+    /* LOG_READ (0x9D03) MUST be denied for src=0/1/2 when OFF (even if A:\S5_DK.LOG exists on SD) */
+    s5_log_set_boot_drive(0u);
+    s5_log_set_enabled(1);
+    S5_LOG("[devlink_test] ok\n");
+    assert(s5_log_flush_sd() == S5_OK);
+    assert(s5_file_exists("A:\\S5_DK.LOG"));
+
     s5_log_set_enabled(0);
     v_ptp_tx_len = 0u; v_ptp_resp_cnt = 0u;
     dl_send_cmd(S5_PTP_OP_PING, 18u, 0u, 0u, 0u);
@@ -1690,32 +1732,57 @@ static void test_devlink_and_ownership(void) {
     dl_complete_data_in();
     dl_complete_resp();
 
-    v_ptp_resp_cnt = 0u;
-    dl_send_cmd(S5_PTP_OP_LOG_READ, 19u, 0u, 0u, 0u);
-    assert(v_ptp_resp_cnt == 1u && v_ptp_resp.opcode == S5_PTP_RC_ACCESS_DENIED);
+    for (uint32_t src_off = 0u; src_off <= 2u; ++src_off) {
+        v_ptp_resp_cnt = 0u;
+        dl_send_cmd(S5_PTP_OP_LOG_READ, 19u + src_off, src_off, 0u, 0u);
+        assert(v_ptp_resp_cnt == 1u && v_ptp_resp.opcode == S5_PTP_RC_ACCESS_DENIED);
+        dl_complete_resp();
+    }
+
+    /* When ON: PING.ring_log_seq > 0, src=0 returns ring payload, src=1/2 return unified S5_DK.LOG, src=3 invalid */
+    s5_log_set_enabled(1);
+    v_ptp_tx_len = 0u; v_ptp_resp_cnt = 0u;
+    dl_send_cmd(S5_PTP_OP_PING, 22u, 0u, 0u, 0u);
+    {
+        S5DevLinkInfo pi_on;
+        memcpy(&pi_on, v_ptp_tx_buf + 12u, sizeof(pi_on));
+        assert(pi_on.ring_log_seq > 0u);
+    }
+    dl_complete_data_in();
     dl_complete_resp();
 
-    s5_log_set_enabled(1);
-    S5_LOG("[devlink_test] ok\n");
-    assert(s5_log_flush_sd() == S5_OK);
     v_ptp_tx_len = 0u; v_ptp_resp_cnt = 0u;
-    dl_send_cmd(S5_PTP_OP_LOG_READ, 20u, 0u, 0u, 0u);
-    assert(v_ptp_tx_len > 12u);
+    dl_send_cmd(S5_PTP_OP_LOG_READ, 23u, 0u, 0u, 0u);
+    assert(v_ptp_tx_len > 12u && v_ptp_tx_len < sizeof(v_ptp_tx_buf));
+    v_ptp_tx_buf[v_ptp_tx_len] = '\0';
+    assert(strstr((const char *)(v_ptp_tx_buf + 12u), "[devlink_test] ok") != 0);
     dl_complete_data_in();
     assert(v_ptp_resp_cnt == 1u && v_ptp_resp.opcode == S5_PTP_RC_OK);
     dl_complete_resp();
 
-    /* src=1 (unified S5_DK.LOG) and src=2 (legacy alias) succeed; src=3 returns INVALID_PARAM */
     for (uint32_t src_i = 1u; src_i <= 2u; ++src_i) {
         v_ptp_tx_len = 0u; v_ptp_resp_cnt = 0u;
-        dl_send_cmd(S5_PTP_OP_LOG_READ, 20u + src_i, src_i, 0u, 0u);
-        assert(v_ptp_tx_len > 12u);
+        dl_send_cmd(S5_PTP_OP_LOG_READ, 23u + src_i, src_i, 0u, 0u);
+        assert(v_ptp_tx_len > 12u && v_ptp_tx_len < sizeof(v_ptp_tx_buf));
+        v_ptp_tx_buf[v_ptp_tx_len] = '\0';
+        assert(strstr((const char *)(v_ptp_tx_buf + 12u), "=== S5_UI_DIAG ===") != 0);
         dl_complete_data_in();
         assert(v_ptp_resp_cnt == 1u && v_ptp_resp.opcode == S5_PTP_RC_OK);
         dl_complete_resp();
     }
+
+    /* Fallback to B:\S5_DK.LOG when A:\S5_DK.LOG is absent */
+    assert(s5_file_unlink("A:\\S5_DK.LOG") == S5_OK);
+    assert(s5_file_write_all("B:\\S5_DK.LOG", "B_SLOT_UNIFIED\n", 15u) == S5_OK);
+    v_ptp_tx_len = 0u; v_ptp_resp_cnt = 0u;
+    dl_send_cmd(S5_PTP_OP_LOG_READ, 26u, 1u, 0u, 0u);
+    assert(v_ptp_tx_len == 12u + 15u && memcmp(v_ptp_tx_buf + 12u, "B_SLOT_UNIFIED\n", 15u) == 0);
+    dl_complete_data_in();
+    assert(v_ptp_resp_cnt == 1u && v_ptp_resp.opcode == S5_PTP_RC_OK);
+    dl_complete_resp();
+
     v_ptp_resp_cnt = 0u;
-    dl_send_cmd(S5_PTP_OP_LOG_READ, 23u, 3u, 0u, 0u);
+    dl_send_cmd(S5_PTP_OP_LOG_READ, 27u, 3u, 0u, 0u);
     assert(v_ptp_resp_cnt == 1u && v_ptp_resp.opcode == S5_PTP_RC_INVALID_PARAM);
     dl_complete_resp();
     s5_log_set_enabled(0);
