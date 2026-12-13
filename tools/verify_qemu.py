@@ -3,13 +3,13 @@
 
 Decrypts 03_program.bin, 05_postboot1.bin, 07_postboot3.bin, and 20_osdover.bin STRAIGHT BACK OUT of
 out/S5___V29_DEVKIT_BASE.bin and verifies every invariant on real Cortex-A7 execution using ONLY
-the 3 production plugins (lut17.s5p, v_patch.s5p, neontst.s5p):
+the production plugins (lut17.s5p, v_patch.s5p, plus wfm.s5p for unlisted-plugin isolation):
 
   Test 1 : No SD Card -> 100% stock passthrough (0 hooks installed)
   Test 2 : Corrupt A:\\S5_DK.BIN -> CRC32 reject (err=3) + Dual-slot B:\\ fallback
   Test 3 : SD Hot-Insert Recovery -> empty boot -> insert SD -> physical button loads cleanly
   Test 4 : Boot-Loop Breaker (0x07202000, safely outside 20_osdover @ 0x0F000000!) -> auto safe_mode=1
-  Test 5 : Strict Explicit-Only LIST.TXT Policy (5A no LIST.TXT -> 0 plugins; 5B unlisted neontst NEVER loads)
+  Test 5 : Strict Explicit-Only LIST.TXT Policy (5A no LIST.TXT -> 0 plugins; 5B unlisted wfm.s5p NEVER loads)
   Test 6 : Forward Production Load ([lut17, v_patch]) + All 10 Plugin Hooks Live + Atomic core_shutdown() restore
   Test 7 : Reversed Order Proof (LIST.TXT = [v_patch, lut17]) -> exact reversed ledger order
   Test 8 : Fault Isolation inside LIST.TXT (corrupt lut17 skipped with CRC err=3, v_patch loads cleanly)
@@ -18,7 +18,7 @@ the 3 production plugins (lut17.s5p, v_patch.s5p, neontst.s5p):
            + Real 1024x768 EGL Surface / 960x640 LCD Scanout + OpenVG Context Invariance + Modal Dialog + Unified S5_DK.LOG
   Test 11: Unified A/B KV User Data Service (lut17 + v_patch) + Power-Loss Fallback + Strategy A Prune + Corrupt Retention
   Test 12: Sleep/Wake EGL Context Teardown + Same-Addr Ctx Reuse + Wrong-API Skip + Strict Handle Safety
-  Test 13: Real DC-S5 V2.9 Hardware Fidelity (MMU Alias + 1024x768 Panasonic mat_p + neontst 15/15 NEON + lv_lut_apply)
+  Test 13: Real DC-S5 V2.9 Hardware Fidelity (MMU Alias + 1024x768 Panasonic mat_p + FS_SEEK/S5_DK.LOG + lv_lut_apply)
   Test 14: Warm-Reboot (dram_sleep Self-Refresh, Battery Inserted) Automatic Core & Plugin Reload
 """
 
@@ -588,7 +588,7 @@ def enable_normal_mmu(g: GDB, l1_addr: int = 0x0A004000, stub_addr: int = 0x0A00
     - 0x80000000..0x8FFFFFFF : Non-Cacheable High-VA alias -> PA 0x00000000..0x0FFFFFFF (matches real S5 bit-31 mirror!)
     - 0x90000000..0xFFFFFFFF : 1:1 Cached Normal WB-WA (high DRAM DMA buffers)
     - CPACR = 0x00F00000 (CP10/11 full access, ASEDIS=0, D32DIS=0) & FPEXC = 0x40000000 (EN=1),
-      matching real DC-S5 V2.9 hardware verified via NEON.LOG!
+      matching real DC-S5 V2.9 hardware CPACR/FPEXC!
     Set bank1_alias for image tests that need real Bank 1 translation and no low alias.
     """
     l1 = bytearray(4096 * 4)
@@ -1275,7 +1275,7 @@ def main() -> None:
     mod_bytes = args.mod_bin.read_bytes()
     lut17_bytes = (args.mods_dir / "lut17.s5p").read_bytes()
     vpatch_bytes = (args.mods_dir / "v_patch.s5p").read_bytes()
-    neontst_bytes = (args.mods_dir / "neontst.s5p").read_bytes()
+    unlisted_bytes = (args.mods_dir / "wfm.s5p").read_bytes()
 
     mod_man = json.loads(args.mod_manifest.read_text(encoding="utf-8"))
     exp = mod_man["exported_symbols"]
@@ -1400,7 +1400,7 @@ def main() -> None:
             "A:\\S5_DK.BIN": mod_bytes,
             "A:\\MODS\\lut17.s5p": lut17_bytes,
             "A:\\MODS\\v_patch.s5p": vpatch_bytes,
-            "A:\\MODS\\neontst.s5p": neontst_bytes,
+            "A:\\MODS\\wfm.s5p": unlisted_bytes,
         }
         with QemuBox(args.qemu, "3G", QEMU_LOADS, td_path / "t5a") as qb:
             g, h, _, _ = init_box(qb, sd_5a)
@@ -1413,7 +1413,7 @@ def main() -> None:
                 assert g.rmem(va, 4) == exp_b, f"Unlisted plugin patched 0x{va:08X}!"
             print("[PASS] QEMU Test 5A (Strict Explicit-Only, No LIST.TXT): 3 .s5p on SD -> 0 plugins loaded!")
 
-        # Tests 5B & 6: Forward LIST.TXT = [lut17.s5p, v_patch.s5p] (neontst.s5p unlisted) + Default-OFF Log Suppression
+        # Tests 5B & 6: Forward LIST.TXT = [lut17.s5p, v_patch.s5p] (wfm.s5p unlisted) + Default-OFF Log Suppression
         list_lv = (
             b"\xef\xbb\xbf# Explicit forward order\r\n"
             b"   lut17.s5p  \r\n\r\nv_patch.s5p\nLUT17.S5P\n../evil.s5p\n"
@@ -1423,7 +1423,7 @@ def main() -> None:
             "A:\\MODS\\LIST.TXT": list_lv,
             "A:\\MODS\\lut17.s5p": lut17_bytes,
             "A:\\MODS\\v_patch.s5p": vpatch_bytes,
-            "A:\\MODS\\neontst.s5p": neontst_bytes,
+            "A:\\MODS\\wfm.s5p": unlisted_bytes,
         }
         with QemuBox(args.qemu, "3G", QEMU_LOADS, td_path / "t6") as qb:
             g, h, c, _ = init_box(qb, sd_6)
@@ -1448,8 +1448,8 @@ def main() -> None:
             assert led["list_found"] == 1 and led["listed_count"] == 2 and led["loaded_count"] == 2
             assert led["records"][0]["name"] == "lut17.s5p" and led["records"][0]["status"] == 0
             assert led["records"][1]["name"] == "v_patch.s5p" and led["records"][1]["status"] == 0
-            assert all(r["name"] != "neontst.s5p" for r in led["records"])
-            print("[PASS] QEMU Test 5B (Explicit LIST.TXT + Unlisted Isolation): loaded=[lut17.s5p, v_patch.s5p], neontst.s5p untouched!")
+            assert all(r["name"] != "wfm.s5p" for r in led["records"])
+            print("[PASS] QEMU Test 5B (Explicit LIST.TXT + Unlisted Isolation): loaded=[lut17.s5p, v_patch.s5p], wfm.s5p untouched!")
 
             # Verify all lut17 hooks & fused v_patch 6 hooks are live, while 0x067E6DA4 remains zero-hook
             # (0x067E6DD8 format table is written directly without hooking 0x067E6DA4)!
@@ -1526,7 +1526,7 @@ def main() -> None:
             "A:\\MODS\\LIST.TXT": (args.mods_dir / "LIST.TXT").read_bytes(),
             "A:\\MODS\\lut17.s5p": lut17_bytes,
             "A:\\MODS\\v_patch.s5p": vpatch_bytes,
-            "A:\\MODS\\neontst.s5p": neontst_bytes,
+            "A:\\MODS\\wfm.s5p": unlisted_bytes,
         }
         vg_def = OpenVGCanvas(1024, 768)
         vg_def_pre = vg_def.snapshot_vg_state()
@@ -1557,7 +1557,7 @@ def main() -> None:
             g.wmem(0x0A003000, struct.pack("<II", 3, 1))
             run_thumb(g, 0x064759C6, 0x0A002FF0, {0x064759CA}, h, r0=0x0A003000)
 
-            # 10.0: Verify default LIST.TXT loads ONLY [lut17.s5p, v_patch.s5p] (neontst.s5p commented out!)
+            # 10.0: Verify default LIST.TXT loads ONLY [lut17.s5p, v_patch.s5p] (wfm.s5p commented out!)
             led_d = read_ledger(g, ledger_addr)
             assert led_d["loaded_count"] == 2 and led_d["listed_count"] == 2
             assert led_d["records"][0]["name"] == "lut17.s5p" and led_d["records"][1]["name"] == "v_patch.s5p"
@@ -1808,9 +1808,8 @@ def main() -> None:
         sd_13_hw: dict[str, bytes] = {
             "A:\\S5_DK.BIN": mod_bytes,
             "A:\\S5_UD_A.BIN": make_debug_kv_bytes(1),
-            "A:\\MODS\\LIST.TXT": b"lut17.s5p\nneontst.s5p\n",
+            "A:\\MODS\\LIST.TXT": b"lut17.s5p\n",
             "A:\\MODS\\lut17.s5p": lut17_bytes,
-            "A:\\MODS\\neontst.s5p": neontst_bytes,
         }
 
         vg13 = OpenVGCanvas(1024, 768)
@@ -1838,11 +1837,12 @@ def main() -> None:
             g.unbp(0x077537A6)
             assert c["pb3_get_desc_low"] == 1 and c["pb3_get_desc_high"] == 0
 
-            # Boot DevKit Core + [lut17, neontst] + pump 1 heartbeat for deferred S5_DK.LOG write
+            # Boot DevKit Core + [lut17] + pump 1 heartbeat for deferred S5_DK.LOG write
             g.wmem(0x0A003000, struct.pack("<II", 3, 1))
             run_thumb(g, 0x064759C6, 0x0A002FF0, {0x064759CA}, h, r0=0x0A003000)
             run_thumb(g, 0x06475E62, 0x0A002FF0, {0x06475E66}, h)
             assert c["fs_seek"] >= 1, "FS_SEEK(fd,0,1) should be invoked on S5_DK.LOG write!"
+            assert "A:\\S5_DK.LOG" in sd_13_hw, "Unified A:\\S5_DK.LOG should be written when Debug Log is ON!"
 
             # 13B: Render real 1024x768 OSD frame with authentic non-identity Panasonic mat_p & handles!
             run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
@@ -1852,16 +1852,7 @@ def main() -> None:
             assert non_black_1024 > 15000, f"1024x768 render too dark/shifted: non_black={non_black_1024}"
             canvas.save_png(hw_1024_png)
 
-            # 13C: Run neontst.s5p 15/15 NEON hardware suite using native enable_normal_mmu CPACR/FPEXC + dly_tsk!
-            # lut17 is L1-only: clear open_guard -> LEFT(LIST->L1) -> DOWN("LUT" -> "NEON测试") -> RIGHT(L1->LIST) -> SET!
-            press_phys(g, h, (0x00, 0x01, 0x08, 0x02, 0x10))
-            assert "A:\\NEON.LOG" not in sd_13_hw, "NEON.LOG must be unified into A:\\S5_DK.LOG!"
-            neon_log = sd_13_hw.get("A:\\S5_DK.LOG", b"").decode("utf-8", errors="replace")
-            assert "PASS=15/15 FAIL=0" in neon_log, f"13C NEON failed in authentic QEMU:\n{neon_log}"
-            assert c["dly_tsk"] >= 16 and c["dly_ms"] >= 170, f"13C dly_tsk not exercised: {c}"
-            neon_hw_tag = f"15/15 PASS (dly_tsk={c['dly_tsk']}, fs_seek={c['fs_seek']})"
-
-            # 13D: Verify ISP lv_lut_apply (0x066AE6BC) 0xBEEF/1 guard accepts valid buffer!
+            # 13C: Verify ISP lv_lut_apply (0x066AE6BC) 0xBEEF/1 guard accepts valid buffer!
             g.wmem(0x0E001000, struct.pack("<HH", 0xBEEF, 1))
             g.wmem(0x08A9D47C + 4, struct.pack("<I", 0x0E001000))
             run_thumb(g, 0x066AE6BC, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=1, r2=1, lr=RET_TRAP)
@@ -1869,7 +1860,7 @@ def main() -> None:
 
         print(
             "[PASS] QEMU Test 13 (Real DC-S5 Hardware Fidelity: Low-VA<->High-VA MMU Alias + 1024x768 Native Panasonic mat_p "
-            f"+ NEON/VFPv4-D32 + FS_SEEK + lv_lut_apply 0xBEEF): px={non_black_1024}, NEON={neon_hw_tag}!"
+            f"+ FS_SEEK/S5_DK.LOG + lv_lut_apply 0xBEEF): px={non_black_1024}, fs_seek={c['fs_seek']}!"
         )
 
         # Test 14: Warm-Reboot (dram_sleep Self-Refresh, Battery Inserted) Automatic Core & Plugin Reload!

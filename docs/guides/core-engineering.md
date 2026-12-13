@@ -23,7 +23,7 @@
 ### 1.3 编译参数与强制 5 门禁流水线（`tools/build_devkit.py`）
 
 - **默认编译模式（VFPv4-D32 + NEONv2 `softfp`）** `[实机][反汇编]`：
-  - 实机验证（`neontst.c` 15/15 PASS）与原厂 RTOS 内核反汇编（`0x068E49E8..0x068E4A24` / `0x068F8E94..0x068F8EA4` / `0x068F9A10..0x068F9B80`）及官方固件本身（`03_program` 约 3.5 万条、`05_postboot1` 约 9.5 千条 VFP 指令）均证实：DC-S5 Cortex-A7 全程启用 **VFPv4-D32 + NEONv2 (`d0..d31` / `q0..q15`)**，**IRQ 抢占（`0x068F9A14`）**完整保存/恢复全部 `d0..d31 + FPSCR`，**主动任务切换（`0x068F8E98` / `0x068E4A0C`）**按 AAPCS 完整保存/恢复被调用者保存寄存器 **`d8..d31 + FPSCR`**（调用约定统一为 **`softfp`**，原厂 OpenVG `vgTranslate`/`vgScale`/`vgSetf` 均经 `r0..r3` 传浮点参数）。
+  - 历史实机 NEON/VFPv4-D32 15 项自测（15/15 PASS）与原厂 RTOS 内核反汇编（`0x068E49E8..0x068E4A24` / `0x068F8E94..0x068F8EA4` / `0x068F9A10..0x068F9B80`）及官方固件本身（`03_program` 约 3.5 万条、`05_postboot1` 约 9.5 千条 VFP 指令）均证实：DC-S5 Cortex-A7 全程启用 **VFPv4-D32 + NEONv2 (`d0..d31` / `q0..q15`)**，**IRQ 抢占（`0x068F9A14`）**完整保存/恢复全部 `d0..d31 + FPSCR`，**主动任务切换（`0x068F8E98` / `0x068E4A0C`）**按 AAPCS 完整保存/恢复被调用者保存寄存器 **`d8..d31 + FPSCR`**（调用约定统一为 **`softfp`**，原厂 OpenVG `vgTranslate`/`vgScale`/`vgSetf` 均经 `r0..r3` 传浮点参数）。
   - Core (`S5_DK.BIN`) 与全部 `.s5p` 插件默认直接启用硬件 FPU/NEON（无需 `/* S5_ALLOW_NEON */` 注释标记）：
     ```text
     arm-none-eabi-gcc -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mthumb -mfloat-abi=softfp -mno-unaligned-access \

@@ -15,7 +15,7 @@
 | **核心运行时** (`A:\S5_DK.BIN`) | `payload ≈ 80 KiB` + `bss ≈ 49 KiB` = `~130 / 256 KiB`（余量 `> 125 KiB`，UI/KV 采用按需两级动态表，含 11 域 Service Registry、`s5_sched`、`s5_sync`、`s5_heap`、`s5_net`/`s5_bt`、`s5_key` 与 USB-C PTP DevLink）；官方原生 FDL 矢量字库（0 TTF 依赖）；`NEON-VFPv4 (softfp)` / `Zero-ARM-BLX` / `max_stack <= 1,024 B` |
 | **插件竞技场与托管动态 DRAM 堆** | 3 段 Best-Fit **可合并**插件竞技场总容量 **`1,012 KiB`** = Arena 0 `0x07205000` (`392K`) + Arena 1 `0x07140000` (`512K`) + Arena 2 `0x070DD000` (`108K`)；独立 **`256 KiB` DevLink 暂存区**（`0x071C0000`，详见 [`docs/guides/devlink-debugging.md`](../guides/devlink-debugging.md)）；**Core 托管 `16 MiB` Bank-0 Cached 动态 DRAM 堆**（按需向官方 `0x067E2E80` 批发 1 句柄，带 `0x07200000` `"S5HP"` 热重启防泄漏守卫，QEMU/早启动自动回退 `4.53 MiB` `07_postboot3` 尾洞 `0x07A60000..0x07EE6FFF`，与 `0x87A00000..0x87A5FFFF` 384 KiB `s5_net` 共享区完全隔离）；最多 `24` 个并发插件 |
 | **运行时防火墙** (`s5_redlines.h`) | **`55` 个不可 Hook 红线区间**（53 固件/内核/MMU/OSD 红线 + `0x070F8000` 门禁 + `0x070FA000` Loader）；动态 Hook 上限 `128` 站 / `256` 节点 |
-| **自动化验证矩阵** | `doctor.py` 12 项体检 + **22 大 QEMU 套件**（L2 20 套件：`core` 14 / `fdl_cjk` 12 / `neon` 15 / `vpatch` 16 / `lut17` 17 / `hdrgm` 3 / `sfx` 6 / `flash` 5 / `shutoff` 6 / `burst` 7 / `sdfix` 6 / `menubg` 5 / `cnlang` 4 / `wfm` 8 / `custom` 6 / `lidareye` 5 / `devlink` 10 / `allplg` 18 / `netssh` 6 / `lumixlab` 7；L3 2 套件：`pvc03v` 6 实机锚点 + `deploy`） |
+| **自动化验证矩阵** | `doctor.py` 12 项体检 + **21 大 QEMU 套件**（L2 19 套件：`core` 14 / `fdl_cjk` 12 / `vpatch` 16 / `lut17` 17 / `hdrgm` 3 / `sfx` 6 / `flash` 5 / `shutoff` 6 / `burst` 7 / `sdfix` 6 / `menubg` 5 / `cnlang` 4 / `wfm` 8 / `custom` 6 / `lidareye` 5 / `devlink` 10 / `allplg` 17 / `netssh` 6 / `lumixlab` 7；L3 2 套件：`pvc03v` 6 实机锚点 + `deploy`） |
 
 ---
 
@@ -146,7 +146,6 @@ UI 注册接口（`add_l1_tab` / `add_l2_tab` / `create_page` / `register_item` 
 | **`spktr.s5p`** | 可选（Beta） | **SpektraFilm 81 波长物理胶片模拟引擎（Beta 测试版，与 `lut17.s5p` 互斥，需 `A:\SPK\` v2 资产包）**：完整移植 81 波长胶片/放大机/相纸/扫描仪物理模型（20 款胶卷 × 8 款相纸、CIECAM16-UCS 色域压缩、乳剂散射/光晕/3×3 染料云颗粒/USM/光学柔光镜），接入 CoreApi 照片处理管线（CDU NV16/NV12 + Still DAG + EXIF `0x0131`/`0x010E`）、10-bit HLG `.HSP`（`yc_compress=0`）管线、9³ 硬件 Live View 监看（含回放抑制）、3 核 SMP + NEON 向量化、v2 JSON 配方库与未开启 V-Log 实时 HUD/Toast 提醒；`~4.3 MiB` 大缓冲按需经 `api->heap_alloc()` 托管，支持热卸载与 `dram_sleep` 完整清理 |
 | **`cn_lang.s5p`** | 可选 | **纯内存零 EEPROM 27 国原生语言解锁**：挂接 `05_postboot1` 两处 BL（`0x0727B8F4` 与 `0x073635D8`），调用原生 `0x0736368A` 切换 `20_osdover.bin` 29 语言槽位中的全部 27 种可用完整语言及对应 FDL 矢量字库（跳过 2 处空桩槽位 19/23，零写 EEPROM/NAND，拔卡 100% 恢复原厂）；默认 `Stock` 透传、精简 5 项常用列表 + 可选展开 27 语言，并支持原厂 `设置 → 语言` 优先自动同步与热卸载字节级无损还原 |
 | **`lidareye.s5p`** | 可选（不稳定测试版） | **LidarEye S5D 激光对焦解锁（不稳定测试版，待实机联调）**：链式 BL 挂接 `09_postboot5` 唯一调用点 `0x07F6163E`（`bl 0x07F60C68`），绕过 `0x07F60C80..0x07F60C96` 的 S5D 机型门禁，将 USB-C PTP `0x9416` 下的 `0x03010031`/`0x03010032` 直接转发至 `03_program @ 0x065D2710`（`cat=4, cmd=0x68/0x69`）；并可选仅重定向 `09_postboot5` 内 5 处常量池指针（`0x07F70134/07F74174/07F80768/07F80C5C/07F810A0`）至只读影子块实现零改 `eep_fix` 的 USB/PTP `DC-S5D` 型号伪装，提供实时指令计数/参数遥测与热卸载/关机全量还原 |
-| **`neontst.s5p`** | 自测专用 | Cortex-A7 4 核 VFPv4-D32 + NEONv2 寄存器保存/恢复与 `~478 KiB` 多段竞技场压力测试，开启全局调试日志时逐项崩溃安全落盘至统一 `A:\S5_DK.LOG`（实机 `15/15 PASS`） |
 
 ---
 

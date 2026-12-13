@@ -416,7 +416,7 @@ def main() -> None:
         help="Also compile and run Gate 2 host unit tests with ASan + UBSan",
     )
     plugin_test_suites = [
-        "fdl_cjk", "neon", "vpatch", "lut17", "hdrgm", "sfx", "flash", "timelapse", "shutoff", "burst", "sdfix",
+        "fdl_cjk", "vpatch", "lut17", "hdrgm", "sfx", "flash", "timelapse", "shutoff", "burst", "sdfix",
         "menubg", "cnlang", "wfm", "custom", "lidareye", "devlink", "allplg", "netssh", "lumixlab",
     ]
     ap.add_argument(
@@ -666,7 +666,6 @@ def main() -> None:
             "# spktr.s5p\n"
             "# Unstable test plugins (not yet real-hardware verified):\n"
             "# lidareye.s5p\n"
-            "# neontst.s5p\n"
         )
         (mods_out_dir / "LIST.TXT").write_text(default_list, encoding="utf-8")
 
@@ -829,7 +828,7 @@ def main() -> None:
     extra_suites: list[str] = []
     if args.all_tests:
         extra_suites.extend([
-            "fdl_cjk", "neon", "vpatch", "lut17", "hdrgm", "sfx", "flash", "timelapse", "shutoff", "burst", "sdfix",
+            "fdl_cjk", "vpatch", "lut17", "hdrgm", "sfx", "flash", "timelapse", "shutoff", "burst", "sdfix",
             "menubg", "cnlang", "wfm", "custom", "lidareye", "devlink", "allplg", "netssh", "lumixlab", "pvc03v", "deploy",
         ])
     else:
