@@ -1,14 +1,18 @@
-/* Tier 1 Host-Native End-to-End Tests for Real s5_plugin_mgr.c + s5_ui_mgr.c + s5_hook.c + s5_kv.c:
+/* Tier 1 Host-Native End-to-End Tests for Reboot-to-Apply Plugin Manager:
  *   1. LIST.TXT parsing (BOM, active entries, `# disabled.s5p` entries, inline comments)
- *   2. Persistent KV retention for disabled plugins across reboots (zero auto-prune!)
- *   3. Lazy auto-scan of A:\MODS\*.s5p upon entering Plugin Management (zero boot scan, 8.3 filter)
- *   4. One-click hot-toggle OFF/ON via UI safepoint (flush dirty KV -> unload -> LIST.TXT -> reload -> KV restore)
- *   5. Handle-based UI focus anchor (removing/adding plugin L1 tabs never jumps out of Plugin Management!)
- *   6. Dynamic reordering via DIAL_L/DIAL_R:
- *        - Instant left-rail L1 tab re-sorting on the same frame
- *        - Debounced LIST.TXT persistence
- *        - Scheme A shared-hook reconciliation (unloads & reloads shared-site plugins in exact new order!)
- *   7. Service consumer protection (S5_ERR_BUSY blocks unload until consumer unloads first)
+ *   2. Canonical sorting invariant:
+ *        - Enabled plugins first, strictly preserving current load / relative order
+ *        - Disabled plugins below enabled plugins, sorted alphabetically (A -> Z, case-insensitive)
+ *   3. Persistent KV retention for disabled plugins across reboots (zero auto-prune!)
+ *   4. Lazy auto-scan of A:\MODS\*.s5p upon entering Plugin Management (zero boot scan, 8.3 filter)
+ *   5. One-click SET toggle ON/OFF:
+ *        - Enabling moves plugin to the end of the enabled section (preserving existing enabled order)
+ *        - Disabling moves plugin into the alphabetically sorted disabled section
+ *        - Persists A:\MODS\LIST.TXT cleanly and displays "立即重启相机" action row
+ *   6. DIAL_L / DIAL_R reordering within the enabled section only (disabled plugins stay alphabetical)
+ *   7. Confirmation dialog + one-click cold reboot invoking S5_SVC_SYS::hw_cold_reboot + pre-poweroff flush
+ *   8. Reboot simulation verifying saved LIST.TXT order takes effect cleanly
+ *   9. Boot with NO LIST.TXT -> auto-scan -> enable creates A:\MODS\LIST.TXT
  */
 #define S5_HOST_TEST 1
 #include <assert.h>
@@ -34,11 +38,13 @@ static VsdFile  v_files[VSD_MAX_FILES];
 static uint32_t v_fd_pos[VSD_MAX_FILES];
 static int      v_sd_present = 1;
 static uint32_t v_tick_ms = 100u;
+static uint32_t v_reboot_calls = 0u;
 
 static void vsd_reset(void) {
     memset(v_files, 0, sizeof(v_files));
     memset(v_fd_pos, 0, sizeof(v_fd_pos));
     v_sd_present = 1;
+    v_reboot_calls = 0u;
 }
 
 static int vsd_find(const char *path) {
@@ -234,7 +240,7 @@ uint32_t s5_fw_free_dram_pool(uint32_t va) { (void)va; return 0u; }
 void     s5_fw_sha256_init(void *c) { (void)c; }
 void     s5_fw_sha256_update(void *c, const void *d, uint32_t l) { (void)c;(void)d;(void)l; }
 void     s5_fw_sha256_final(void *c, uint8_t *o) { (void)c; memset(o, 0, 32u); }
-void     s5_fw_hw_reboot(void) {}
+void     s5_fw_hw_reboot(void) { v_reboot_calls++; }
 void     s5_fw_wfi(void) {}
 void     s5_fw_icache_inv(void) {}
 void     s5_fw_dcache_clean_range(uint32_t a, uint32_t b) { (void)a;(void)b; }
@@ -252,6 +258,16 @@ int      s5_ui_render_check_truncated(uint8_t f, int hl2, int sc, const char *l,
     if (ov) *ov = 0;
     return 0;
 }
+
+static void mock_cold_reboot(void) {
+    v_reboot_calls++;
+}
+
+static const S5SysSvc g_mock_sys_svc = {
+    .version        = 1u,
+    .struct_size    = (uint32_t)sizeof(S5SysSvc),
+    .hw_cold_reboot = mock_cold_reboot,
+};
 
 /* ========================= Synthetic S5P3 Builder ========================= */
 static void put_valid_s5p(const char *path) {
@@ -272,40 +288,16 @@ static void put_valid_s5p(const char *path) {
     vsd_put(path, buf, (uint32_t)sizeof(buf));
 }
 
-/* ========================= Synthetic Mock Plugins A, B, C, D ========================= */
-#define SHARED_BL_SITE_ADDR 0x06481000u /* Outside redlines; valid BL callsite in mock */
-#define SVC_FOURCC_B        0x42565331u /* "1SVB" */
-
-static char     s_hook_trace[32];
-static uint32_t s_hook_trace_len = 0u;
-static void trace_reset(void) { s_hook_trace_len = 0u; s_hook_trace[0] = '\0'; }
-static void trace_add(char c) {
-    if (s_hook_trace_len + 1u < sizeof(s_hook_trace)) {
-        s_hook_trace[s_hook_trace_len++] = c;
-        s_hook_trace[s_hook_trace_len] = '\0';
-    }
-}
-
-typedef void (*shared_fn_t)(void);
-static void stock_shared_fn(void) { trace_add('S'); }
-
-/* Plugin A state */
-static int32_t    s_a_val = 10;
-static int        s_a_cfg_ready = 0;
-static int        s_a_deinit_cnt = 0;
-static S5HookId   s_a_hk = S5_HOOK_INVALID_ID;
-static shared_fn_t s_a_next = 0;
-
-static void a_hook_fn(void) { trace_add('A'); if (s_a_next) s_a_next(); }
+/* ========================= Synthetic Mock Plugins ========================= */
+static int32_t s_a_val = 10;
+static int     s_a_cfg_ready = 0;
 static int32_t a_get(void *ctx) { (void)ctx; return s_a_val; }
 static void    a_set(void *ctx, int32_t v) { (void)ctx; s_a_val = v; }
 
 static int mod_a_reg(const S5PluginCtx *ctx) {
     (void)ctx;
-    s_a_val = 10; /* reset to default before KV replay */
+    s_a_val = 10;
     s_a_cfg_ready = 0;
-    s_a_hk = S5_HOOK_INVALID_ID;
-    s_a_next = 0;
     S5UiHandle tab = s5_ui_add_l1_tab("TabA", 0x41414141u);
     assert(tab >= 0);
     static const S5UiItemSpec it = {
@@ -315,141 +307,50 @@ static int mod_a_reg(const S5PluginCtx *ctx) {
         .get_val = a_get, .set_val = a_set,
     };
     assert(s5_ui_register_item(tab, &it) >= 0);
-    assert(s5_hook_bl(SHARED_BL_SITE_ADDR, (void *)a_hook_fn, &s_a_hk, (void **)&s_a_next) == S5_HOOK_OK);
     return 0;
 }
 static void mod_a_cfg(const S5PluginCtx *ctx) { (void)ctx; s_a_cfg_ready++; }
-static void mod_a_deinit(const S5PluginCtx *ctx, s5_deinit_reason_t r) {
-    (void)ctx; (void)r;
-    s_a_deinit_cnt++;
-    s_a_hk = S5_HOOK_INVALID_ID;
-    s_a_next = 0;
-}
 static const S5PluginDesc g_desc_a = {
     .magic = S5_PLUGIN_DESC_MAGIC, .abi_major = S5_PLUGIN_ABI_MAJOR,
     .name = "mod_a", .flags = S5_PLG_FLAG_NONE,
-    .on_register = mod_a_reg, .on_config_ready = mod_a_cfg, .on_deinit = mod_a_deinit,
+    .on_register = mod_a_reg, .on_config_ready = mod_a_cfg, .on_deinit = 0,
 };
 
-/* Plugin B state (shares hook site with A + exports SVC_FOURCC_B) */
-static int         s_b_deinit_cnt = 0;
-static S5HookId    s_b_hk = S5_HOOK_INVALID_ID;
-static shared_fn_t s_b_next = 0;
-static const uint32_t g_b_svc_tbl = 0x12345678u;
-
-static void b_hook_fn(void) { trace_add('B'); if (s_b_next) s_b_next(); }
-
-static int mod_b_reg(const S5PluginCtx *ctx) {
-    s_b_hk = S5_HOOK_INVALID_ID;
-    s_b_next = 0;
-    S5UiHandle tab = s5_ui_add_l1_tab("TabB", 0x42424242u);
-    assert(tab >= 0);
-    assert(s5_hook_bl(SHARED_BL_SITE_ADDR, (void *)b_hook_fn, &s_b_hk, (void **)&s_b_next) == S5_HOOK_OK);
-    assert(ctx->register_service(SVC_FOURCC_B, 1u, &g_b_svc_tbl) == S5_OK);
+static int mod_z_reg(const S5PluginCtx *ctx) {
+    (void)ctx;
+    assert(s5_ui_add_l1_tab("TabZ", 0x5A5A5A5Au) >= 0);
     return 0;
 }
-static void mod_b_deinit(const S5PluginCtx *ctx, s5_deinit_reason_t r) {
-    (void)ctx; (void)r;
-    s_b_deinit_cnt++;
-    s_b_hk = S5_HOOK_INVALID_ID;
-    s_b_next = 0;
-}
-static const S5PluginDesc g_desc_b = {
+static const S5PluginDesc g_desc_z = {
     .magic = S5_PLUGIN_DESC_MAGIC, .abi_major = S5_PLUGIN_ABI_MAJOR,
-    .name = "mod_b", .flags = S5_PLG_FLAG_NONE,
-    .on_register = mod_b_reg, .on_config_ready = 0, .on_deinit = mod_b_deinit,
+    .name = "mod_z", .flags = S5_PLG_FLAG_NONE,
+    .on_register = mod_z_reg, .on_config_ready = 0, .on_deinit = 0,
 };
 
-/* Plugin C state (starts disabled in LIST.TXT; consumes SVC_FOURCC_B when enabled; has persisted KV) */
-static int32_t s_c_val = 0;
-static int     s_c_cfg_ready = 0;
-static int     s_c_query_b = 0;
-
-static int32_t c_get(void *ctx) { (void)ctx; return s_c_val; }
-static void    c_set(void *ctx, int32_t v) { (void)ctx; s_c_val = v; }
-
-static int mod_c_reg(const S5PluginCtx *ctx) {
-    s_c_val = 0;
-    s_c_cfg_ready = 0;
-    S5UiHandle tab = s5_ui_add_l1_tab("TabC", 0x43434343u);
-    assert(tab >= 0);
-    static const S5UiItemSpec it = {
-        .plugin_fourcc = 0x43434343u, .item_id = 2u, .kind = S5_UI_INT,
-        .flags = S5_UI_FLAG_PERSIST, .label = "C Val",
-        .int_min = 0, .int_max = 100, .int_step = 1,
-        .get_val = c_get, .set_val = c_set,
-    };
-    assert(s5_ui_register_item(tab, &it) >= 0);
-    if (s_c_query_b) {
-        const void *svc = ctx->query_service(SVC_FOURCC_B, 1u);
-        assert(svc == &g_b_svc_tbl);
-    }
-    return 0;
-}
-static void mod_c_cfg(const S5PluginCtx *ctx) { (void)ctx; s_c_cfg_ready++; }
-static const S5PluginDesc g_desc_c = {
-    .magic = S5_PLUGIN_DESC_MAGIC, .abi_major = S5_PLUGIN_ABI_MAJOR,
-    .name = "mod_c", .flags = S5_PLG_FLAG_NONE,
-    .on_register = mod_c_reg, .on_config_ready = mod_c_cfg, .on_deinit = 0,
-};
-
-/* Plugin D state (unlisted on SD card, discovered only via lazy auto-scan) */
-static int s_d_deinit_cnt = 0;
 static int mod_d_reg(const S5PluginCtx *ctx) {
     (void)ctx;
-    S5UiHandle tab = s5_ui_add_l1_tab("TabD", 0x44444444u);
-    assert(tab >= 0);
+    assert(s5_ui_add_l1_tab("TabD", 0x44444444u) >= 0);
     return 0;
 }
-static void mod_d_deinit(const S5PluginCtx *ctx, s5_deinit_reason_t r) { (void)ctx; (void)r; s_d_deinit_cnt++; }
 static const S5PluginDesc g_desc_d = {
     .magic = S5_PLUGIN_DESC_MAGIC, .abi_major = S5_PLUGIN_ABI_MAJOR,
     .name = "mod_d", .flags = S5_PLG_FLAG_NONE,
-    .on_register = mod_d_reg, .on_config_ready = 0, .on_deinit = mod_d_deinit,
+    .on_register = mod_d_reg, .on_config_ready = 0, .on_deinit = 0,
 };
 
-/* Plugin E state (NO_HOT_TOGGLE flag) */
-static int mod_e_reg(const S5PluginCtx *ctx) {
-    (void)ctx;
-    return 0;
-}
-static const S5PluginDesc g_desc_e = {
+static int mod_noop_reg(const S5PluginCtx *ctx) { (void)ctx; return 0; }
+static const S5PluginDesc g_desc_noop = {
     .magic = S5_PLUGIN_DESC_MAGIC, .abi_major = S5_PLUGIN_ABI_MAJOR,
-    .name = "mod_e", .flags = S5_PLG_FLAG_NO_HOT_TOGGLE,
-    .on_register = mod_e_reg, .on_config_ready = 0, .on_deinit = 0,
+    .name = "noop", .flags = S5_PLG_FLAG_NONE,
+    .on_register = mod_noop_reg, .on_config_ready = 0, .on_deinit = 0,
 };
 
 static const S5PluginDesc *host_plugin_resolver(const char *name, uint32_t load_base) {
     (void)load_base;
     if (strcasecmp(name, "mod_a.s5p") == 0) return &g_desc_a;
-    if (strcasecmp(name, "mod_b.s5p") == 0) return &g_desc_b;
-    if (strcasecmp(name, "mod_c.s5p") == 0) return &g_desc_c;
+    if (strcasecmp(name, "mod_z.s5p") == 0) return &g_desc_z;
     if (strcasecmp(name, "mod_d.s5p") == 0) return &g_desc_d;
-    if (strcasecmp(name, "mod_e.s5p") == 0) return &g_desc_e;
-    return 0;
-}
-
-/* Host helper to invoke our mocked hook chain head (in real ARM, BL trampoline jumps to head) */
-static void run_shared_hook_chain(void) {
-    trace_reset();
-    /* Determine head based on which next pointer is wired to the other */
-    if (s_a_hk != S5_HOOK_INVALID_ID && s_b_hk != S5_HOOK_INVALID_ID) {
-        if (s_a_next == b_hook_fn) {
-            a_hook_fn();
-            if (s_b_next != a_hook_fn) stock_shared_fn();
-        } else if (s_b_next == a_hook_fn) {
-            b_hook_fn();
-            if (s_a_next != b_hook_fn) stock_shared_fn();
-        }
-    } else if (s_a_hk != S5_HOOK_INVALID_ID) {
-        a_hook_fn();
-        stock_shared_fn();
-    } else if (s_b_hk != S5_HOOK_INVALID_ID) {
-        b_hook_fn();
-        stock_shared_fn();
-    } else {
-        stock_shared_fn();
-    }
+    return &g_desc_noop;
 }
 
 static void boot_core_subsystems(void) {
@@ -462,72 +363,88 @@ static void boot_core_subsystems(void) {
     s5_net_init();
     s5_sched_init();
     s5_service_init();
+    assert(s5_service_register(S5_SVC_SYS, 1u, &g_mock_sys_svc) == S5_OK);
     s5_plugin_mgr_init();
     s5_plugin_host_set_resolver(host_plugin_resolver);
+}
+
+static void assert_catalog_order(const char *const *expected_names,
+                                 const uint8_t *expected_en,
+                                 uint32_t n) {
+    assert(s5_plugin_catalog_count() == n);
+    for (uint32_t i = 0u; i < n; ++i) {
+        S5PluginCatalogEntry ce;
+        assert(s5_plugin_catalog_get(i, &ce) == S5_OK);
+        assert(strcasecmp(ce.name, expected_names[i]) == 0);
+        assert(ce.enabled == expected_en[i]);
+    }
 }
 
 int main(void) {
     vsd_reset();
 
     /* Prepare virtual SD with valid .s5p binaries + an invalid LFN & non-.s5p file */
+    put_valid_s5p("A:\\MODS\\mod_z.s5p");
     put_valid_s5p("A:\\MODS\\mod_a.s5p");
+    put_valid_s5p("A:\\MODS\\mod_m.s5p");
     put_valid_s5p("A:\\MODS\\mod_b.s5p");
-    put_valid_s5p("A:\\MODS\\mod_c.s5p");
     put_valid_s5p("A:\\MODS\\mod_d.s5p");
+    put_valid_s5p("A:\\MODS\\mod_c.s5p");
     vsd_put("A:\\MODS\\longfilename.s5p", "bad", 3u);
     vsd_put("A:\\MODS\\readme.txt", "hi", 2u);
 
-    /* Pre-populate KV on SD for BOTH enabled mod_a AND disabled mod_c! */
+    /* Pre-populate KV on SD for BOTH enabled mod_a AND disabled mod_b! */
     boot_core_subsystems();
     S5KvHandle ka = s5_kv_open_internal("mod_a.s5p", 0u);
-    S5KvHandle kc = s5_kv_open_internal("mod_c.s5p", 0u);
-    assert(ka != S5_KV_INVALID_HANDLE && kc != S5_KV_INVALID_HANDLE);
+    S5KvHandle kb = s5_kv_open_internal("mod_b.s5p", 0u);
+    assert(ka != S5_KV_INVALID_HANDLE && kb != S5_KV_INVALID_HANDLE);
     assert(s5_kv_set_i32(ka, "_ui.1", 42) == S5_KV_OK);
-    assert(s5_kv_set_i32(kc, "_ui.2", 77) == S5_KV_OK);
-    assert(s5_kv_set_str(kc, "custom_note", "preserved!") == S5_KV_OK);
+    assert(s5_kv_set_i32(kb, "_ui.2", 77) == S5_KV_OK);
+    assert(s5_kv_set_str(kb, "custom_note", "preserved!") == S5_KV_OK);
     assert(s5_kv_flush() == S5_KV_OK);
 
-    /* Write LIST.TXT with UTF-8 BOM, active mods, commented disabled mod_c + inline comment */
+    /* Deliberately interleaved & non-alphabetical LIST.TXT:
+     *   - Active: mod_z.s5p BEFORE mod_a.s5p (must preserve Z -> A load order!)
+     *   - Disabled: # mod_m.s5p BEFORE # mod_b.s5p (must sort alphabetically B -> M!) */
     const char *list_txt =
         "\xEF\xBB\xBF# Header comment\n"
-        "mod_a.s5p  # active A\n"
-        "mod_b.s5p\n"
-        "# Optional plugins:\n"
-        "# mod_c.s5p  # disabled C with comment\n";
+        "# mod_m.s5p  # disabled M before active\n"
+        "mod_z.s5p  # active Z first\n"
+        "# mod_b.s5p\n"
+        "mod_a.s5p\n";
     vsd_put("A:\\MODS\\LIST.TXT", list_txt, (uint32_t)strlen(list_txt));
 
-    /* ---- Test 1: Boot Load + Persistent KV Retention (Zero Auto-Prune!) ---- */
+    /* ---- Test 1: Boot Load + Canonical Sorting + Persistent KV Retention ---- */
     boot_core_subsystems();
     int loaded = s5_plugin_mgr_load_list();
     assert(loaded == 2);
-    assert(s5_plugin_catalog_count() == 3u); /* mod_a, mod_b, mod_c (mod_d NOT scanned at boot!) */
     assert(g_kv_state.pruned_mods == 0u);
+    assert(s5_plugin_catalog_needs_reboot() == 0);
+    {
+        const char *const exp_names[4] = { "mod_z.s5p", "mod_a.s5p", "mod_b.s5p", "mod_m.s5p" };
+        const uint8_t     exp_en[4]    = { 1u, 1u, 0u, 0u };
+        assert_catalog_order(exp_names, exp_en, 4u);
+    }
 
     s5_ui_finalize_boot();
     s5_plugin_notify_config_ready();
 
-    /* Verify mod_a KV replayed and mod_c KV STILL intact on RAM & SD despite being disabled! */
+    /* Verify mod_a KV replayed and disabled mod_b KV STILL intact! */
     assert(s_a_val == 42 && s_a_cfg_ready == 1);
-    kc = s5_kv_open_internal("mod_c.s5p", 0u);
-    int32_t c_saved = 0;
+    kb = s5_kv_open_internal("mod_b.s5p", 0u);
+    int32_t b_saved = 0;
     char note_buf[32] = { 0 };
-    assert(s5_kv_get_i32(kc, "_ui.2", &c_saved) == S5_KV_OK && c_saved == 77);
-    assert(s5_kv_get_str(kc, "custom_note", note_buf, sizeof(note_buf), NULL) == S5_KV_OK);
+    assert(s5_kv_get_i32(kb, "_ui.2", &b_saved) == S5_KV_OK && b_saved == 77);
+    assert(s5_kv_get_str(kb, "custom_note", note_buf, sizeof(note_buf), NULL) == S5_KV_OK);
     assert(strcmp(note_buf, "preserved!") == 0);
 
-    /* Verify initial hook chain order: A -> B -> S */
-    assert(s5_hook_has_shared_site(0, 1) == 1);
-    run_shared_hook_chain();
-    assert(strcmp(s_hook_trace, "ABS") == 0);
-
-    /* ---- Test 2: Enter Plugin Management -> Lazy Auto-Scan Discovers mod_d.s5p ---- */
+    /* ---- Test 2: Enter Plugin Management -> Lazy Auto-Scan Sorts Disabled Tail A -> Z ---- */
     s5_ui_open(S5_UI_PAGE_ROOT);
     S5UiRailView rv;
     s5_ui_get_rail_view(&rv);
-    /* L1 tabs: TabA, TabB, 全局设置 */
     assert(rv.l1_count == 3u);
-    assert(strcmp(s5_ui_get_page_title(rv.l1_ids[0]), "TabA") == 0);
-    assert(strcmp(s5_ui_get_page_title(rv.l1_ids[1]), "TabB") == 0);
+    assert(strcmp(s5_ui_get_page_title(rv.l1_ids[0]), "TabZ") == 0);
+    assert(strcmp(s5_ui_get_page_title(rv.l1_ids[1]), "TabA") == 0);
     assert(strcmp(s5_ui_get_page_title(rv.l1_ids[2]), "全局设置") == 0);
 
     /* Navigate to L1 -> 全局设置 -> L2 插件管理 -> LIST */
@@ -538,180 +455,173 @@ int main(void) {
     assert(strcmp(s5_ui_get_page_title(rv.active_l1), "全局设置") == 0);
     assert(strcmp(s5_ui_get_page_title(rv.active_l2), "插件管理") == 0);
 
-    /* Safepoint executes auto-scan of A:\MODS\*.s5p */
+    /* Safepoint auto-scans A:\MODS\*.s5p -> adds mod_c & mod_d in alphabetical disabled tail */
     s5_ui_on_poll_tick(20u);
-    assert(s5_plugin_catalog_count() == 4u); /* mod_a, mod_b, mod_c, mod_d (LFN & txt rejected!) */
-    S5PluginCatalogEntry ce;
-    assert(s5_plugin_catalog_get(3u, &ce) == S5_OK && strcasecmp(ce.name, "mod_d.s5p") == 0 && ce.enabled == 0u);
+    {
+        const char *const exp_names[6] = {
+            "mod_z.s5p", "mod_a.s5p",
+            "mod_b.s5p", "mod_c.s5p", "mod_d.s5p", "mod_m.s5p"
+        };
+        const uint8_t exp_en[6] = { 1u, 1u, 0u, 0u, 0u, 0u };
+        assert_catalog_order(exp_names, exp_en, 6u);
+    }
 
-    /* Enter LIST of 插件管理 */
     assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* L1 -> L2 */
     assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* L2 -> LIST */
-    assert(s5_ui_collect_visible_items(s5_ui_get_current_page(), 0, S5_UI_MAX_ITEMS) == 4u);
+    assert(s5_ui_collect_visible_items(s5_ui_get_current_page(), 0, S5_UI_MAX_ITEMS) == 6u);
 
-    /* DISP opens detail dialog on mod_a.s5p */
+    /* DISP opens detail dialog on mod_z.s5p */
     assert(s5_ui_handle_key(S5_UI_KEY_DISP) == 1);
     assert(s5_ui_is_dialog_open() == 1);
-    assert(strcmp(s5_ui_get_active_dialog()->title, "mod_a.s5p") == 0);
+    assert(strcmp(s5_ui_get_active_dialog()->title, "mod_z.s5p") == 0);
     assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1); /* dismiss */
     assert(s5_ui_is_dialog_open() == 0);
 
-    /* ---- Test 3: One-Click Toggle OFF mod_a.s5p (Dirty KV Auto-Saved + Focus Stays Anchored!) ---- */
-    s_a_val = 88;
-    s5_ui_mark_cfg_dirty();
-    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1); /* queues DISABLE mod_a.s5p */
-    s5_ui_on_poll_tick(20u);                      /* safepoint executes unload! */
+    /* ---- Test 3: Enable Disabled Plugin (mod_d.s5p at row 4) -> Moves to End of Enabled Section ---- */
+    for (int k = 0; k < 4; ++k) assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1); /* cursor = 4 (mod_d) */
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1); /* Enable mod_d.s5p -> jumps to row 2! */
+    {
+        const char *const exp_names[6] = {
+            "mod_z.s5p", "mod_a.s5p", "mod_d.s5p",
+            "mod_b.s5p", "mod_c.s5p", "mod_m.s5p"
+        };
+        const uint8_t exp_en[6] = { 1u, 1u, 1u, 0u, 0u, 0u };
+        assert_catalog_order(exp_names, exp_en, 6u);
+    }
+    uint32_t cur = 0u;
+    s5_ui_get_nav_view(&cur, 0, 0, 0);
+    assert(cur == 2u); /* Cursor tracked mod_d.s5p to row 2! */
+    assert(s5_plugin_catalog_needs_reboot() == 1);
+    assert(g_plugin_ledger.loaded_count == 2u); /* No risky live load; reboot-to-apply! */
+    /* 6 plugins + 1 bottom "立即重启相机" action row = 7 items */
+    S5UiHandle vis[16];
+    uint32_t vcnt = s5_ui_collect_visible_items(s5_ui_get_current_page(), vis, 16u);
+    assert(vcnt == 7u);
+    char val_buf[32];
+    int is_act = 0;
+    s5_ui_format_item_value(vis[2], val_buf, sizeof(val_buf), &is_act);
+    assert(strcmp(val_buf, "待重启启用") == 0 && is_act == 1);
 
-    assert(s_a_deinit_cnt == 1);
-    assert(g_plugin_ledger.loaded_count == 1u);
-    /* Focus MUST stay on 全局设置 -> 插件管理, row 0 (mod_a.s5p) even though TabA disappeared! */
-    s5_ui_get_rail_view(&rv);
-    assert(rv.l1_count == 2u); /* TabB, 全局设置 */
-    assert(strcmp(s5_ui_get_page_title(rv.active_l1), "全局设置") == 0);
-    assert(strcmp(s5_ui_get_page_title(rv.active_l2), "插件管理") == 0);
-    assert(rv.focus_zone == S5_UI_FOCUS_LIST);
+    /* Safepoint saves LIST.TXT immediately after toggle */
+    s5_ui_on_poll_tick(20u);
     const char *saved_list = vsd_get_str("A:\\MODS\\LIST.TXT");
-    assert(saved_list && strstr(saved_list, "# mod_a.s5p\n") != NULL);
-    assert(strstr(saved_list, "\nmod_b.s5p\n") != NULL);
+    assert(saved_list != NULL);
+    const char *pz = strstr(saved_list, "\nmod_z.s5p\n");
+    const char *pa = strstr(saved_list, "\nmod_a.s5p\n");
+    const char *pd = strstr(saved_list, "\nmod_d.s5p\n");
+    const char *pb = strstr(saved_list, "\n# mod_b.s5p\n");
+    assert(pz && pa && pd && pb && pz < pa && pa < pd && pd < pb);
 
-    /* One-Click Toggle ON mod_c.s5p (row 2) -> loads from SD & replays preserved KV = 77! */
-    s_c_query_b = 1; /* Also test service consumer tracking against mod_b */
-    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1); /* row 1: mod_b */
-    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1); /* row 2: mod_c */
-    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);  /* queues ENABLE mod_c.s5p */
-    s5_ui_on_poll_tick(20u);                       /* safepoint executes SD load! */
-
-    assert(s_c_val == 77 && s_c_cfg_ready == 1);
-    assert(g_plugin_ledger.loaded_count == 2u); /* mod_b, mod_c */
-
-    /* ---- Test 4: Service Consumer Guard Blocks Disabling mod_b While mod_c Depends on It ---- */
-    assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1);  /* row 1: mod_b */
-    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1); /* attempt DISABLE mod_b -> MUST fail S5_ERR_BUSY! */
+    /* ---- Test 4: Disable Enabled Plugin (mod_z.s5p at row 0) -> Sorts Into Disabled Tail A -> Z ---- */
+    assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1); /* row 1: mod_a */
+    assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1); /* row 0: mod_z */
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1); /* Disable mod_z.s5p -> moves to row 5 (after mod_m)! */
+    {
+        const char *const exp_names[6] = {
+            "mod_a.s5p", "mod_d.s5p",
+            "mod_b.s5p", "mod_c.s5p", "mod_m.s5p", "mod_z.s5p"
+        };
+        const uint8_t exp_en[6] = { 1u, 1u, 0u, 0u, 0u, 0u };
+        assert_catalog_order(exp_names, exp_en, 6u);
+    }
+    s5_ui_get_nav_view(&cur, 0, 0, 0);
+    assert(cur == 5u);
+    vcnt = s5_ui_collect_visible_items(s5_ui_get_current_page(), vis, 16u);
+    assert(vcnt == 7u);
+    s5_ui_format_item_value(vis[5], val_buf, sizeof(val_buf), &is_act);
+    assert(strcmp(val_buf, "待重启关闭") == 0 && is_act == 0);
     s5_ui_on_poll_tick(20u);
-    assert(g_plugin_ledger.loaded_count == 2u);   /* mod_b still loaded! */
-    assert(s_b_deinit_cnt == 0);
 
-    /* Disable consumer mod_c first, then re-enable mod_a -> verifies dirty value 88 was preserved! */
-    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1); /* row 2: mod_c */
-    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);
-    s5_ui_on_poll_tick(20u);
-    assert(g_plugin_ledger.loaded_count == 1u);
-
-    assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1);   /* row 1: mod_b */
-    assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1);   /* row 0: mod_a */
-    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);  /* re-enable mod_a */
-    s5_ui_on_poll_tick(20u);
-    assert(g_plugin_ledger.loaded_count == 2u);
-    assert(s_a_val == 88 && s_a_cfg_ready == 1);   /* Dirty KV flushed before unload was restored! */
-
-    /* Right now catalog order is [mod_a, mod_b, mod_c, mod_d], so L1 tabs MUST be [TabA, TabB, 全局设置]
-     * even though mod_a was reloaded AFTER mod_b! */
-    s5_ui_get_rail_view(&rv);
-    assert(rv.l1_count == 3u);
-    assert(strcmp(s5_ui_get_page_title(rv.l1_ids[0]), "TabA") == 0);
-    assert(strcmp(s5_ui_get_page_title(rv.l1_ids[1]), "TabB") == 0);
-    assert(strcmp(s5_ui_get_page_title(rv.l1_ids[2]), "全局设置") == 0);
-
-    /* Because mod_a was reloaded after mod_b, hook chain is currently B -> A -> S;
-     * let's move mod_a DOWN below mod_b first, wait, then move mod_a UP above mod_b via DIAL_L
-     * to verify BOTH live L1 tab reorder AND Scheme A shared-hook chain flip! */
-    /* Move cursor to row 1 (mod_b) and press DIAL_L -> moves mod_b to row 0, above mod_a! */
-    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1); /* cursor = 1 (mod_b) */
+    /* ---- Test 5: DIAL_L / DIAL_R Reorders Enabled Section ONLY (Disabled Tail Immutable!) ---- */
+    /* Currently on row 5 (disabled mod_z.s5p): DIAL_L MUST NOT move it! */
     assert(s5_ui_handle_key(S5_UI_KEY_DIAL_L) == 1);
-    /* IMMEDIATELY on the same frame: L1 tabs flipped to [TabB, TabA, 全局设置]! */
-    s5_ui_get_rail_view(&rv);
-    assert(strcmp(s5_ui_get_page_title(rv.l1_ids[0]), "TabB") == 0);
-    assert(strcmp(s5_ui_get_page_title(rv.l1_ids[1]), "TabA") == 0);
-    assert(strcmp(s5_ui_get_page_title(rv.active_l2), "插件管理") == 0);
+    assert(s5_plugin_catalog_find("mod_z.s5p") == 5);
 
-    /* Advance 700ms so debounced LIST.TXT write + Scheme A reconciliation runs */
-    v_tick_ms += 700u;
-    s5_ui_on_poll_tick(700u);
-    saved_list = vsd_get_str("A:\\MODS\\LIST.TXT");
-    const char *pos_b = strstr(saved_list, "mod_b.s5p");
-    const char *pos_a = strstr(saved_list, "mod_a.s5p");
-    assert(pos_b && pos_a && pos_b < pos_a);
-    run_shared_hook_chain();
-    assert(strcmp(s_hook_trace, "BAS") == 0);
-
-    /* Now press DIAL_R on row 0 (mod_b) -> moves mod_b back BELOW mod_a!
-     * Scheme A MUST safely unload & reload [mod_a, mod_b] so hook chain flips from BAS -> ABS! */
-    int b_deinits_before = s_b_deinit_cnt;
-    int a_deinits_before = s_a_deinit_cnt;
+    /* Move up to row 1 (enabled mod_d.s5p): DIAL_R MUST NOT cross into disabled row 2! */
+    for (int k = 0; k < 4; ++k) assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1); /* cursor = 1 (mod_d) */
     assert(s5_ui_handle_key(S5_UI_KEY_DIAL_R) == 1);
-    s5_ui_get_rail_view(&rv);
-    assert(strcmp(s5_ui_get_page_title(rv.l1_ids[0]), "TabA") == 0);
-    assert(strcmp(s5_ui_get_page_title(rv.l1_ids[1]), "TabB") == 0);
+    assert(s5_plugin_catalog_find("mod_d.s5p") == 1);
 
-    v_tick_ms += 700u;
-    s5_ui_on_poll_tick(700u);
-    assert(s_a_deinit_cnt > a_deinits_before && s_b_deinit_cnt > b_deinits_before);
-    run_shared_hook_chain();
-    assert(strcmp(s_hook_trace, "ABS") == 0);
-    saved_list = vsd_get_str("A:\\MODS\\LIST.TXT");
-    pos_a = strstr(saved_list, "mod_a.s5p");
-    pos_b = strstr(saved_list, "mod_b.s5p");
-    assert(pos_a && pos_b && pos_a < pos_b);
-
-    /* ---- Test 5: Reordering Non-Shared-Hook Plugins (0 Unloads!) + Close-Before-Debounce Flush ---- */
-    /* Enable mod_d (row 3) which has NO shared hook with mod_b */
-    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1); /* row 2: mod_c */
-    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1); /* row 3: mod_d */
-    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);  /* enable mod_d */
-    s5_ui_on_poll_tick(20u);
-    assert(g_plugin_ledger.loaded_count == 3u);
-
-    int d_deinits = s_d_deinit_cnt;
-    int b_deinits = s_b_deinit_cnt;
-    /* Move mod_d UP above mod_c (cursor 3 -> 2), then close menu IMMEDIATELY (before 600ms debounce!) */
+    /* DIAL_L moves enabled mod_d.s5p to row 0 (ahead of mod_a.s5p)! */
     assert(s5_ui_handle_key(S5_UI_KEY_DIAL_L) == 1);
+    {
+        const char *const exp_names[6] = {
+            "mod_d.s5p", "mod_a.s5p",
+            "mod_b.s5p", "mod_c.s5p", "mod_m.s5p", "mod_z.s5p"
+        };
+        const uint8_t exp_en[6] = { 1u, 1u, 0u, 0u, 0u, 0u };
+        assert_catalog_order(exp_names, exp_en, 6u);
+    }
+    s5_ui_get_nav_view(&cur, 0, 0, 0);
+    assert(cur == 0u);
+
+    /* ---- Test 6: "立即重启相机" Confirmation Dialog Flushes Pending LIST.TXT & Calls hw_cold_reboot ---- */
+    /* Wrap UP from row 0 -> row 6 ("立即重启相机") */
+    assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1);
+    s5_ui_get_nav_view(&cur, 0, 0, 0);
+    assert(cur == 6u);
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1); /* Opens reboot confirmation dialog */
+    assert(s5_ui_is_dialog_open() == 1);
+    assert(s5_ui_get_active_dialog()->focus_btn == 0u); /* Default focus is "取消" for safety */
+    assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1);     /* Move focus to "立即重启" */
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);       /* Confirm reboot! */
+    assert(v_reboot_calls == 1u);
+
+    /* Verify pre-reboot flush persisted exact new order: mod_d -> mod_a -> # mod_b -> # mod_c -> # mod_m -> # mod_z */
+    saved_list = vsd_get_str("A:\\MODS\\LIST.TXT");
+    pd = strstr(saved_list, "\nmod_d.s5p\n");
+    pa = strstr(saved_list, "\nmod_a.s5p\n");
+    pb = strstr(saved_list, "\n# mod_b.s5p\n");
+    pz = strstr(saved_list, "\n# mod_z.s5p\n");
+    assert(pd && pa && pb && pz && pd < pa && pa < pb && pb < pz);
     s5_ui_close(1);
-    s5_ui_process_pending_ops(); /* Closing menu expires debounce -> flushes immediately! */
-    assert(s_d_deinit_cnt == d_deinits && s_b_deinit_cnt == b_deinits); /* 0 unnecessary reloads! */
-    saved_list = vsd_get_str("A:\\MODS\\LIST.TXT");
-    const char *pos_d = strstr(saved_list, "mod_d.s5p");
-    const char *pos_c = strstr(saved_list, "# mod_c.s5p");
-    assert(pos_d && pos_c && pos_d < pos_c);
 
-    /* ---- Test 6: Corrupted CRC Plugin Fails Cleanly With 0 Arena Leak + NO_HOT_TOGGLE Flag ---- */
-    uint8_t bad_s5p[sizeof(S5PluginHeader) + 32u];
-    memset(bad_s5p, 0, sizeof(bad_s5p));
-    S5PluginHeader bh;
-    memset(&bh, 0, sizeof(bh));
-    bh.magic = S5_PLUGIN_HDR_MAGIC; bh.abi_major = S5_PLUGIN_ABI_MAJOR;
-    bh.entry_off = 1u; bh.payload_size = 32u; bh.bss_size = 32u; bh.crc32 = 0xDEADBEEFu;
-    memcpy(bad_s5p, &bh, sizeof(bh));
-    vsd_put("A:\\MODS\\badcrc.s5p", bad_s5p, (uint32_t)sizeof(bad_s5p));
-    uint32_t free_before_bad = s5_plugin_arena_free_bytes();
-    assert(s5_plugin_set_enabled("badcrc.s5p", 1) == (int)S5_PLG_ERR_CRC);
-    assert(s5_plugin_arena_free_bytes() == free_before_bad);
+    /* ---- Test 7: Simulated Reboot Loads Saved LIST.TXT in Exact New Order + Preserves Disabled KV ---- */
+    s5_plugin_deinit_all(S5_DEINIT_UNLOAD);
+    s5_ui_shutdown();
+    s5_kv_shutdown();
+    s5_heap_shutdown();
 
-    put_valid_s5p("A:\\MODS\\mod_e.s5p");
-    assert(s5_plugin_set_enabled("mod_e.s5p", 1) == S5_OK);
-    assert(s5_plugin_set_enabled("mod_e.s5p", 0) == (int)S5_PLG_NEEDS_REBOOT);
-    saved_list = vsd_get_str("A:\\MODS\\LIST.TXT");
-    assert(saved_list && strstr(saved_list, "# mod_e.s5p\n") != NULL);
+    boot_core_subsystems();
+    assert(s5_plugin_mgr_load_list() == 2);
+    assert(strcasecmp(g_plugin_ledger.records[0].name, "mod_d.s5p") == 0);
+    assert(strcasecmp(g_plugin_ledger.records[1].name, "mod_a.s5p") == 0);
+    assert(s5_plugin_catalog_needs_reboot() == 0);
+    {
+        const char *const exp_names[6] = {
+            "mod_d.s5p", "mod_a.s5p",
+            "mod_b.s5p", "mod_c.s5p", "mod_m.s5p", "mod_z.s5p"
+        };
+        const uint8_t exp_en[6] = { 1u, 1u, 0u, 0u, 0u, 0u };
+        assert_catalog_order(exp_names, exp_en, 6u);
+    }
+    s5_ui_finalize_boot();
+    s5_plugin_notify_config_ready();
+    assert(s_a_val == 42 && s_a_cfg_ready == 1);
+    kb = s5_kv_open_internal("mod_b.s5p", 0u);
+    b_saved = 0;
+    assert(s5_kv_get_i32(kb, "_ui.2", &b_saved) == S5_KV_OK && b_saved == 77);
 
-    /* Unload all and verify 0-byte Arena leak! */
-    assert(s5_plugin_unload("mod_a.s5p") == S5_OK);
-    assert(s5_plugin_unload("mod_b.s5p") == S5_OK);
-    assert(s5_plugin_unload("mod_d.s5p") == S5_OK);
-    assert(s5_plugin_unload("mod_e.s5p") == S5_OK);
-    assert(s5_plugin_arena_free_bytes() == 65536u);
-
-    /* ---- Test 7: Boot With NO LIST.TXT -> Auto-Scan Discovers SD Plugins -> Enable Creates LIST.TXT ---- */
+    /* ---- Test 8: Boot With NO LIST.TXT -> Auto-Scan Sorts A -> Z -> Enable Creates LIST.TXT ---- */
     vsd_reset();
-    put_valid_s5p("A:\\MODS\\mod_d.s5p");
+    put_valid_s5p("A:\\MODS\\mod_z.s5p");
+    put_valid_s5p("A:\\MODS\\mod_a.s5p");
     boot_core_subsystems();
     assert(s5_plugin_mgr_load_list() == 0);
     assert(g_plugin_ledger.list_found == 0u && s5_plugin_catalog_count() == 0u);
     s5_ui_finalize_boot();
-    assert(s5_plugin_catalog_scan_sd() == 1);
-    assert(s5_plugin_catalog_count() == 1u);
-    assert(s5_plugin_set_enabled("mod_d.s5p", 1) == S5_OK);
-    assert(g_plugin_ledger.list_found == 1u && g_plugin_ledger.loaded_count == 1u);
+    assert(s5_plugin_catalog_scan_sd() == 2);
+    {
+        const char *const exp_names[2] = { "mod_a.s5p", "mod_z.s5p" };
+        const uint8_t     exp_en[2]    = { 0u, 0u };
+        assert_catalog_order(exp_names, exp_en, 2u);
+    }
+    assert(s5_plugin_catalog_set_enabled("mod_z.s5p", 1) == 0);
+    assert(s5_plugin_list_save() == S5_OK);
+    assert(g_plugin_ledger.list_found == 1u);
     saved_list = vsd_get_str("A:\\MODS\\LIST.TXT");
-    assert(saved_list && strstr(saved_list, "mod_d.s5p\n") != NULL);
+    assert(saved_list && strstr(saved_list, "\nmod_z.s5p\n") != NULL);
+    assert(strstr(saved_list, "\n# mod_a.s5p\n") != NULL);
 
     /* Clean shutdown */
     s5_plugin_deinit_all(S5_DEINIT_UNLOAD);
@@ -720,6 +630,6 @@ int main(void) {
     s5_kv_shutdown();
     s5_heap_shutdown();
 
-    printf("[PASS] Tier 1 Plugin Manager E2E: LIST.TXT + KV Retention + Auto-Scan + One-Click Toggle + Focus Anchor + Live L1 Reorder + Scheme-A Shared-Hook Flip + Service Guard + Zero Arena Leak\n");
+    printf("[PASS] Tier 1 Plugin Manager E2E: LIST.TXT + Canonical Sort (Enabled Load-Order First, Disabled A->Z) + KV Retention + Auto-Scan + One-Click Toggle/Reorder + Cold Reboot\n");
     return 0;
 }

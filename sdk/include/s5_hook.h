@@ -67,10 +67,9 @@ void s5_hook_remove_all(void);
 /* Power-off (dram_sleep) non-blocking variant: bounded try-lock, zero dly_tsk. */
 void s5_hook_remove_all_poweroff(void);
 
-/* Track owning plugin slot (-1 = core/system, 0..23 = plugin slot) for hot-unload cleanup. */
+/* Track owning plugin slot (-1 = core/system, 0..15 = plugin slot) for hot-unload cleanup. */
 void     s5_hook_set_loading_owner(int32_t owner_slot);
 uint32_t s5_hook_remove_owner(int32_t owner_slot);
-int      s5_hook_has_shared_site(int32_t slot_a, int32_t slot_b);
 
 uint32_t s5_hook_active_count(void);
 uint32_t s5_hook_site_count(void);

@@ -347,6 +347,7 @@ static void core_cold_reboot(void) {
     if (__sync_lock_test_and_set(&s_powering_off, 1u) != 0u) return;
     s5_log_str("[core] cold_reboot requested\n");
     (void)s5_ui_cfg_save();
+    s5_ui_flush_pre_poweroff();
     (void)s5_kv_flush();
     s5_devlink_flush_pre_poweroff();
     s5_net_prepare_shutdown();

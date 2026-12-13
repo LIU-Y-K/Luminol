@@ -1337,21 +1337,18 @@ int s5_plugin_catalog_find(const char *name) {
     return -1;
 }
 
-uint32_t s5_plugin_get_order_rank(int32_t ledger_slot) {
-    return (ledger_slot >= 0) ? (uint32_t)ledger_slot : 0xFFFFu;
-}
-
 int s5_plugin_catalog_scan_sd(void) { return 0; }
 int s5_plugin_list_save(void) { return S5_OK; }
-int s5_plugin_load_from_sd(const char *name) { (void)name; return (int)S5_PLG_OK; }
-int s5_plugin_set_enabled(const char *name, int enable) { (void)name; (void)enable; return S5_OK; }
-int s5_plugin_catalog_move(uint32_t idx, int delta, int *out_shared_hook) {
-    if (out_shared_hook) *out_shared_hook = 0;
+int s5_plugin_catalog_set_enabled(const char *name, int enable) {
+    (void)enable;
+    return s5_plugin_catalog_find(name);
+}
+int s5_plugin_catalog_move(uint32_t idx, int delta) {
     if ((delta < 0 && idx == 0u) || (delta > 0 && idx + 1u >= g_plugin_ledger.listed_count))
         return S5_ERR_INVAL;
     return (int)((delta < 0) ? (idx - 1u) : (idx + 1u));
 }
-int s5_plugin_reconcile_shared_hooks(void) { return 0; }
+int s5_plugin_catalog_needs_reboot(void) { return 0; }
 
 static S5PtpHdr v_ptp_cmd;
 static S5PtpHdr v_ptp_resp;
