@@ -5,11 +5,11 @@ Verifies:
   1. Booting with neontst.s5p executes ZERO NEON instructions during s5_plugin_init().
   2. With Cortex-A7 CPACR (CP10/CP11 + ASEDIS=0) & FPEXC.EN=1 enabled (matching real S5 boot):
      - Clicking "运行全部15项测试" runs T00..T14 sequentially.
-     - Proves A:\NEON.LOG is flushed to SD BEFORE and AFTER EVERY SINGLE test (>= 32 writes!).
-     - Asserts PASS=15/15 FAIL=0 and prints the full A:\NEON.LOG.
+     - Proves unified A:\S5_DK.LOG is flushed to SD BEFORE and AFTER EVERY SINGLE test (>= 32 writes!).
+     - Asserts PASS=15/15 FAIL=0 and prints the full unified A:\S5_DK.LOG.
      - Renders OpenVG UI screenshot -> out/neontst_ui.png.
   3. Arming "拍照任务中测试" and firing 0x877537A2 (07_postboot3 JPEG task) runs all 15 tests
-     in 07_postboot3 context and asserts A:\NEONPB3.LOG PASS=15/15 FAIL=0!
+     in 07_postboot3 context and asserts A:\S5_DK.LOG contains 07_postboot3 PASS=15/15 FAIL=0!
   4. Single-step mode ("重置测试进度" -> "单步测试(下一条)" x2) executes T00 then T01 one by one!
 """
 
@@ -90,6 +90,7 @@ def main() -> None:
 
         sd: dict[str, bytes] = {
             "A:\\S5_DK.BIN": mod_bin.read_bytes(),
+            "A:\\S5_UD_A.BIN": vq.make_debug_kv_bytes(1),
             "A:\\MODS\\LIST.TXT": b"neontst.s5p\n",
             "A:\\MODS\\neontst.s5p": neon_bin.read_bytes(),
         }
@@ -105,14 +106,14 @@ def main() -> None:
             vg = vq.OpenVGCanvas(960, 640)
             h, c, canvas = vq.make_hle(sd, vg)
 
-            # Track incremental SD flushes to A:\NEON.LOG!
+            # Track incremental SD flushes to unified A:\S5_DK.LOG!
             neon_flushes: list[int] = []
             orig_fs_close = h[0x067DA160]
 
             def tracked_fs_close(g_inner: vq.GDB):
                 orig_fs_close(g_inner)
-                if "A:\\NEON.LOG" in sd:
-                    cur_len = len(sd["A:\\NEON.LOG"])
+                if "A:\\S5_DK.LOG" in sd:
+                    cur_len = len(sd["A:\\S5_DK.LOG"])
                     if not neon_flushes or neon_flushes[-1] != cur_len:
                         neon_flushes.append(cur_len)
 
@@ -133,7 +134,7 @@ def main() -> None:
             vq.run_thumb(g, 0x064759C6, 0x0A002FF0, {0x064759CA}, h, r0=0x0A003000)
             led = vq.read_ledger(g, ledger_addr)
             assert led["loaded_count"] == 1 and led["records"][0]["name"] == "neontst.s5p", f"Load failed: {led}"
-            assert "A:\\NEON.LOG" not in sd, "neontst should NOT run tests automatically at boot!"
+            assert "A:\\NEON.LOG" not in sd and "A:\\S5_DK.LOG" not in sd, "neontst should NOT run tests automatically at boot!"
 
             # 2. Open Control Panel -> focus starts on Row 0 ("运行全部15项测试") -> press SET (0x10)!
             vq.run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
@@ -148,15 +149,16 @@ def main() -> None:
             key(0x00)  # Release SET after opening panel (clears 200ms open_guard)
             key(0x10)  # SET on Row 0: Run all 15 NEON tests!
 
-            assert "A:\\NEON.LOG" in sd, "A:\\NEON.LOG was not written!"
-            log_text = sd["A:\\NEON.LOG"].decode("utf-8", errors="replace")
-            print("\n--- A:\\NEON.LOG (captured from real Cortex-A7 QEMU) ---")
+            assert "A:\\NEON.LOG" not in sd and "A:\\NEONPB3.LOG" not in sd, "NEON.LOG must be unified into A:\\S5_DK.LOG!"
+            assert "A:\\S5_DK.LOG" in sd, "Unified A:\\S5_DK.LOG was not written!"
+            log_text = sd["A:\\S5_DK.LOG"].decode("utf-8", errors="replace")
+            print("\n--- Unified A:\\S5_DK.LOG (captured from real Cortex-A7 QEMU) ---")
             print(log_text.strip())
-            print("--- END A:\\NEON.LOG ---\n")
+            print("--- END A:\\S5_DK.LOG ---\n")
 
             assert len(neon_flushes) >= 32, f"Expected >= 32 incremental SD flushes (pre+post each test), got {len(neon_flushes)}"
             assert "PASS=15/15 FAIL=0" in log_text, "Not all 15 NEON tests passed!"
-            print(f"[PASS] QEMU NEON Suite (UI task): 15/15 PASS, {len(neon_flushes)} incremental crash-safe SD flushes!")
+            print(f"[PASS] QEMU NEON Suite (UI task): 15/15 PASS, {len(neon_flushes)} incremental crash-safe unified S5_DK.LOG flushes!")
 
             # 3. Render OpenVG UI screenshot -> out/neontst_ui.png
             vg_pre = canvas.snapshot_vg_state()
@@ -172,21 +174,25 @@ def main() -> None:
             g.bp(0x077537A6)
             vq.run_thumb(g, 0x077537A2, 0x0A002FF0, {0x077537A6}, h, r0=1, r1=0x8E000000)
             g.unbp(0x077537A6)
-            assert "A:\\NEONPB3.LOG" in sd, "A:\\NEONPB3.LOG was not written!"
-            pb3_log = sd["A:\\NEONPB3.LOG"].decode("utf-8", errors="replace")
-            assert "07_postboot3 JPEG task" in pb3_log and "PASS=15/15 FAIL=0" in pb3_log, f"PB3 NEON failed:\n{pb3_log}"
-            print("[PASS] QEMU NEON Suite (07_postboot3 JPEG task): 15/15 PASS -> A:\\NEONPB3.LOG!")
+            assert "A:\\NEONPB3.LOG" not in sd, "NEONPB3.LOG must be unified into A:\\S5_DK.LOG!"
+            pb3_log = sd["A:\\S5_DK.LOG"].decode("utf-8", errors="replace")
+            assert "07_postboot3 JPEG task" in pb3_log, f"PB3 banner missing:\n{pb3_log}"
+            pb3_tail = pb3_log.split("07_postboot3 JPEG task")[-1]
+            assert "PASS=15/15 FAIL=0" in pb3_tail, f"PB3 NEON failed:\n{pb3_tail}"
+            print("[PASS] QEMU NEON Suite (07_postboot3 JPEG task): 15/15 PASS -> unified A:\\S5_DK.LOG!")
 
             # 5. Test Single-Step mode: DOWN -> Row 5 ("重置测试进度") -> SET, UP x4 -> Row 1 ("单步测试") -> SET x2
             key(0x08); key(0x10)  # Reset
             for _ in range(4):
                 key(0x04)  # UP -> Row 1
             key(0x10)  # Step 0 (T00 only)
-            step1_log = sd["A:\\NEON.LOG"].decode("utf-8", errors="replace")
-            assert "T00_CPACR_FPEXC_MVFR" in step1_log and "T01_VLD1_VADD_I8" not in step1_log
+            step1_log = sd["A:\\S5_DK.LOG"].decode("utf-8", errors="replace")
+            step1_tail = step1_log.split("=== S5 V2.9 NEON Single-Step Log ===")[-1]
+            assert "T00_CPACR_FPEXC_MVFR" in step1_tail and "T01_VLD1_VADD_I8" not in step1_tail
             key(0x10)  # Step 1 (T01 added)
-            step2_log = sd["A:\\NEON.LOG"].decode("utf-8", errors="replace")
-            assert "T00_CPACR_FPEXC_MVFR" in step2_log and "T01_VLD1_VADD_I8" in step2_log and "T02_" not in step2_log
+            step2_log = sd["A:\\S5_DK.LOG"].decode("utf-8", errors="replace")
+            step2_tail = step2_log.split("=== S5 V2.9 NEON Single-Step Log ===")[-1]
+            assert "T00_CPACR_FPEXC_MVFR" in step2_tail and "T01_VLD1_VADD_I8" in step2_tail and "T02_" not in step2_tail
             print(f"[PASS] QEMU Single-Step Mode (T00 -> T01 incremental flush): 100% PASS! Total {time.perf_counter()-t0:.2f}s")
 
 

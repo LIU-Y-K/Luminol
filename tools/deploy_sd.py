@@ -772,8 +772,8 @@ def run_audit(target: Path) -> dict[str, Any]:
             else:
                 add(f"LUT/{path.name}", "PASS", f"{grid}^3 S5L header and CRC32 verified")
 
-    # 6. Camera diagnostic logs summary (read-only)
-    for log_name in ("S5_DK.LOG", "S5_UI.LOG"):
+    # 6. Camera unified diagnostic log summary (read-only; only present when Debug Log is ON)
+    for log_name in ("S5_DK.LOG",):
         lp = target / log_name
         if lp.is_file():
             lines = [ln.strip() for ln in lp.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
