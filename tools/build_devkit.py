@@ -690,6 +690,7 @@ def main() -> None:
                     "s5_devlink_handle_msg", "s5_plugin_hot_load", "s5_plugin_unload",
                     "s5_heap_init", "s5_heap_alloc", "s5_heap_free", "s5_heap_get_stats", "s5_heap_shutdown",
                     "s5_net_set_enabled", "s5_net_poll",
+                    "s5_log_is_enabled", "s5_log_set_enabled", "s5_log_flush_sd",
                 )
                 if k in mod_syms
             },

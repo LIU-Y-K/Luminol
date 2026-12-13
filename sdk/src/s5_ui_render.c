@@ -1753,7 +1753,7 @@ static void ui_render_panel(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t 
 
         if (vbuf[0] == '\0') {
             ui_draw_text_fit(surf_h, lbl_col, 0u, lbl_x, text_y, content_w, 0, sp->label);
-            if (r < S5_UI_DIAG_MAX_ROWS) {
+            if (S5_LOG_ENABLED() && r < S5_UI_DIAG_MAX_ROWS) {
                 g_ui_diag.rows[r].lw = s5_ui_gfx_measure_text(0u, sp->label);
                 g_ui_diag.rows[r].vw = 0;
                 g_ui_diag.rows[r].lbl_w = content_w;
@@ -1783,7 +1783,7 @@ static void ui_render_panel(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t 
                     val_w = avail - half;
                 }
             }
-            if (r < S5_UI_DIAG_MAX_ROWS) {
+            if (S5_LOG_ENABLED() && r < S5_UI_DIAG_MAX_ROWS) {
                 g_ui_diag.rows[r].lw = lw;
                 g_ui_diag.rows[r].vw = vw;
                 g_ui_diag.rows[r].lbl_w = lbl_w;
