@@ -211,10 +211,14 @@
 
 ### 5.2 无串口实机排障与 QEMU 反“循环自证”方法论
 
-- **实机三层诊断日志**：
-  1. **`A:\S5_DK.LOG`**：Stage-2 启动自检、驱动槽位、已加载插件数、Hook 数、UI/`postboot1` 状态、热启次数 `bt=` 与关机清理标记 `po=1`。
-  2. **`A:\S5_UI.LOG`**（非渲染上下文节流导出）：EGL Surface/视口 (`0x0B352DE8`)、矩阵、按键包及 24 条时间戳事件环（`ETRM/EDST/GINI/GCTX/GERR/VGER/SKIP/COVF/PB1H`）。
-  3. **持久 RAM 环形黑匣子 `0x07202040`**（4 KB, `"S5LG"`）：崩溃/重启后不断电保留，配合 `S5BootGuard`（连续异常重启 2 次自动进入 `safe_mode` 退回原厂）。
+- **实机统一调试日志体系（全局开关默认关闭）**：
+  - **唯一开关入口**：**「全局设置 → 配置管理 → 调试日志」**（`item_id = 0xF005`，KV `__core__/_ui.61445` 持久化，默认 **关闭 `0`**；「恢复默认设置」始终强制复位为 `0`）。Core 在 `s5_kv_init()` 之后、插件加载之前即调用 `s5_log_load_cfg()` 预加载该开关，确保启动期日志同样严格受控。
+  - **Core/SDK 日志宏（`sdk/include/s5_sdk.h`）**：统一使用 `S5_LOG_ENABLED()`、`S5_LOG(msg)`、`S5_LOG_BLOCK({ ... })`、`S5_LOG_FLUSH()`；`s5_log_str()` 与 `s5_log_flush_sd()` 内部亦内置二次门禁，关闭时零格式化开销、零 RAM/SD 写入。
+  - **两级统一落点（严禁散落多文件）**：
+    1. **持久 RAM 环形黑匣子 `0x07202040`**（4 KiB, `"S5LG"`，单次上限 `256 B`）：仅在开关开启时记录 Core / SDK / 全插件日志，热重启不丢失，配合 `S5BootGuard` 熔断排障。
+    2. **单一统一 SD 日志文件 `A:\S5_DK.LOG`**（回退 `B:\S5_DK.LOG`，由 `s5_log_flush_sd()` 8 KiB 临时堆缓冲一次性写出）：整合 **Core 启动遥测头**（`S5_CORE_V3_UI_OK` / `bt=` / `po=` / `plg=` / `hk=` / `ui=` / `rst=` / `fpc=`）、**UI 诊断段**（`=== S5_UI_DIAG ===`，合并原 `S5_UI.LOG` 的 EGL/FDL/按键/24 事件环）与 **全量环形日志段**（`=== S5_RING_LOG ===`，合并原 `VPAT.LOG` / `LUT17.LOG` / `BURST.LOG` / `NEON.LOG` / `NEONPB3.LOG` 等全部插件日志）。
+  - **USB 与网络日志同步受控**：关闭调试日志时，USB DevLink `OP_LOG_READ (0x9D03)` 直接返回 `0x200F` (`ACCESS_DENIED`) 且 `PING.ring_log_seq=0`；`netssh` 的 `log` / `log_file` / `log_clear` 命令拒绝执行并提示开启全局调试开关；`s5_net` / `lumixlab` / `netssh` 全部内部日志静默。
+  - **TODO（待后续重刷底座时处理）**：CPU3 Linux 内核模块 `linux/s5_sae.c` 中的 28 处 `printk` 仅输出至 CPU3 Linux 内存 `dmesg`（不写 SD 卡、不写 RTOS 环形缓冲）；由于修改 `s5_sae.ko` 需重新打包并刷写 `DEVKIT_NET` 底座 `[30] rootfs1` 分区，暂未改动。后续重构底座时可在 `0x87A00000` SHM 头中新增 `debug_log_en` 标志位，由 `s5_net` 同步给 `s5netd` / `s5_sae.ko` 实现跨核联控。
 - **QEMU 防“循环自证”原则** `[实机][QEMU]`：
   - 绝不可由测试脚本自编 Mock 规则去验证自己写的代码（历史上曾因此掩盖 `0x0401 -> 0xA403`、FAT32 8.3 `0xA402`、按键掩码错位、LCD `960×640` 裁切四大实机 Bug）。
   - 凡涉及硬件/固件契约的桩（`fs_open`、按键包、显示视口、DMP 128B 对齐、Safe-To-Flash 门禁），必须严格按官方固件反汇编逻辑建模，并尽可能直接实跑从发布镜像解密出的原厂机器码。
