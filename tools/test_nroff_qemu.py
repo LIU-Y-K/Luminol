@@ -13,6 +13,11 @@ pipeline is live. This suite verifies:
   5. on_deinit() after recording restores all 12 stock halfwords.
   6. Disabled boot restores a previously applied patch.
   7. An unknown halfword fails closed: no write, anchor error reported.
+  8. A boot-replay set_val() (s_ready=0) does not write or flush the KV store.
+  9. on_deinit(POWER_OFF) restores even with Live-View telemetry set.
+ 10. on_deinit(UNLOAD) in Live View skips the restore; after leaving Live
+     View, the next unload restores stock.
+ 11. A wrong model string fails closed with MODEL_BAD and no writes.
 
 All addresses are low-alias S5 V2.90 addresses from 03_program.bin.
 """
@@ -44,9 +49,20 @@ RC_APPLIED = 1
 RC_RESTORED = 2
 RC_ALREADY = 3
 RC_DISABLED = 4
+RC_MODEL_BAD = 10
 RC_ANCHOR_BAD = 11
 RC_DEINIT_RESTORED = 20
 RC_DEINIT_SKIP_REC = 21
+RC_DEINIT_SKIP_LIVE = 22
+
+MODEL_VA = 0x0647F5DC
+VA_GUI_SCREEN_ID = 0x08A9288C
+VA_GUI_LV_ACTIVE = 0x08A928B4
+VA_GUI_DISP_EN = 0x08AA0F96
+VA_GUI_DISP_SUPP = 0x08AA0FF8
+VA_UI_MODE_REC = 0x08AA1110
+VA_UI_MODE_BUSY = 0x08AA1120
+VA_LV_DISP_MODE = 0x08AA0CA7
 
 SITES = [
     (0x06514FBC, [0xD006], [0xE006]),
@@ -102,6 +118,25 @@ def kv_entry_count(g: vq.GDB, va: int) -> int:
     return struct.unpack_from("<I", raw, 16)[0]
 
 
+def kv_flush_count(g: vq.GDB, va: int) -> int:
+    raw = g.rmem(va, 40)
+    return struct.unpack_from("<I", raw, 28)[0]
+
+
+def set_live_view(g: vq.GDB, on: bool) -> None:
+    """Populate the stock GUI telemetry that s5_key_get_screen_state() reads."""
+    if on:
+        g.wmem(VA_GUI_SCREEN_ID, struct.pack("<H", 0x1001))
+        g.wmem(VA_UI_MODE_REC, struct.pack("<I", 1))
+        g.wmem(VA_UI_MODE_BUSY, struct.pack("<I", 0))
+        g.wmem(VA_GUI_LV_ACTIVE, struct.pack("<I", 1))
+        g.wmem(VA_GUI_DISP_EN, b"\x01")
+        g.wmem(VA_GUI_DISP_SUPP, struct.pack("<I", 0))
+        g.wmem(VA_LV_DISP_MODE, b"\x01")
+    else:
+        g.wmem(VA_UI_MODE_REC, struct.pack("<I", 0))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="L2 QEMU verification for nroff.s5p")
     ap.add_argument("--firmware", type=Path, required=True)
@@ -122,7 +157,7 @@ def main() -> None:
     assert nroff_s5p.is_file(), f"Missing {nroff_s5p}"
     assert nroff_elf.is_file(), f"Missing {nroff_elf}"
     plg = elf_syms(nroff_elf)
-    for name in ("s_enabled", "g_nrof_diag", "nrof_set_enabled",
+    for name in ("s_enabled", "s_ready", "g_nrof_diag", "nrof_set_enabled",
                  "nrof_on_config_ready", "nrof_on_deinit"):
         assert name in plg, f"Missing plugin symbol {name} in {nroff_elf}"
 
@@ -236,7 +271,79 @@ def main() -> None:
             print("[PASS] 7. Anchor mismatch fails closed (no writes)")
             g.wmem(SITES[0][0], struct.pack("<H", SITES[0][1][0]))
 
-    print("ALL 7 NROFF QEMU TESTS PASSED!")
+            # 8. Boot-replay set_val (s_ready=0) must not touch the KV store.
+            #    s5_ui_cfg_load() calls set_val() before on_config_ready().
+            ready_flag_va = base + plg["s_ready"]
+            g.wmem(ready_flag_va, struct.pack("<i", 0))
+            flush0 = kv_flush_count(g, kv_state_addr)
+            entries0 = kv_entry_count(g, kv_state_addr)
+            vq.run_thumb(g, set_en_va, RET_TRAP, {RET_TRAP}, h, r0=0, r1=1, lr=RET_TRAP)
+            assert kv_flush_count(g, kv_state_addr) == flush0, \
+                "boot-replay set_val flushed the KV wire image to SD"
+            assert kv_entry_count(g, kv_state_addr) == entries0, \
+                "boot-replay set_val wrote a KV entry"
+            g.wmem(ready_flag_va, struct.pack("<i", 1))
+            vq.run_thumb(g, ready_va, RET_TRAP, {RET_TRAP}, h, r0=0, lr=RET_TRAP)
+            d = read_diag(g, diag_va)
+            assert d["applied"] == 1 and d["rc"] == RC_APPLIED, d
+            assert_patched(g, "boot-replay apply")
+            print("[PASS] 8. Boot-replay set_val makes no KV write/flush")
+
+            # 9. POWER_OFF deinit restores even with Live-View telemetry set.
+            set_live_view(g, True)
+            g.wmem(REC_FLAG_VA, b"\x00")
+            vq.run_thumb(g, deinit_va, RET_TRAP, {RET_TRAP}, h, r0=0, r1=1, lr=RET_TRAP)
+            d = read_diag(g, diag_va)
+            assert d["rc"] == RC_DEINIT_RESTORED and d["applied"] == 0, d
+            assert_stock(g, "POWER_OFF restore")
+            set_live_view(g, False)
+            print("[PASS] 9. POWER_OFF restore (Live-View telemetry ignored)")
+
+            # 10. Hot-unload in Live View skips; leaving Live View restores.
+            vq.run_thumb(g, set_en_va, RET_TRAP, {RET_TRAP}, h, r0=0, r1=1, lr=RET_TRAP)
+            vq.run_thumb(g, ready_va, RET_TRAP, {RET_TRAP}, h, r0=0, lr=RET_TRAP)
+            assert_patched(g, "re-apply before Live-View unload")
+            set_live_view(g, True)
+            vq.run_thumb(g, deinit_va, RET_TRAP, {RET_TRAP}, h, r0=0, r1=0, lr=RET_TRAP)
+            d = read_diag(g, diag_va)
+            assert d["rc"] == RC_DEINIT_SKIP_LIVE and d["applied"] == 1, d
+            assert_patched(g, "Live-View unload skip")
+            set_live_view(g, False)
+            vq.run_thumb(g, deinit_va, RET_TRAP, {RET_TRAP}, h, r0=0, r1=0, lr=RET_TRAP)
+            d = read_diag(g, diag_va)
+            assert d["rc"] == RC_DEINIT_RESTORED and d["applied"] == 0, d
+            assert_stock(g, "restore after leaving Live View")
+
+            # The Luminol panel is an overlay; the firmware Live View pipeline
+            # keeps running behind it, so an open panel must also skip restore.
+            vq.run_thumb(g, set_en_va, RET_TRAP, {RET_TRAP}, h, r0=0, r1=1, lr=RET_TRAP)
+            vq.run_thumb(g, ready_va, RET_TRAP, {RET_TRAP}, h, r0=0, lr=RET_TRAP)
+            assert_patched(g, "re-apply before panel-open unload")
+            g.wmem(ui_state_addr + 4, b"\x01")  # g_ui_state.visible
+            vq.run_thumb(g, deinit_va, RET_TRAP, {RET_TRAP}, h, r0=0, r1=0, lr=RET_TRAP)
+            d = read_diag(g, diag_va)
+            assert d["rc"] == RC_DEINIT_SKIP_LIVE and d["applied"] == 1, d
+            assert_patched(g, "panel-open unload skip")
+            g.wmem(ui_state_addr + 4, b"\x00")
+            vq.run_thumb(g, deinit_va, RET_TRAP, {RET_TRAP}, h, r0=0, r1=0, lr=RET_TRAP)
+            d = read_diag(g, diag_va)
+            assert d["rc"] == RC_DEINIT_RESTORED and d["applied"] == 0, d
+            assert_stock(g, "restore after closing panel")
+            print("[PASS] 10. Live-View / panel unload skip, then restore")
+
+            # 11. Wrong model string fails closed before any write.
+            g.wmem(MODEL_VA, b"MC800\x00")
+            vq.run_thumb(g, set_en_va, RET_TRAP, {RET_TRAP}, h, r0=0, r1=1, lr=RET_TRAP)
+            vq.run_thumb(g, ready_va, RET_TRAP, {RET_TRAP}, h, r0=0, lr=RET_TRAP)
+            d = read_diag(g, diag_va)
+            assert d["rc"] == RC_MODEL_BAD and d["applied"] == 0, d
+            assert_stock(g, "model mismatch")
+            g.wmem(MODEL_VA, b"MC801\x00")
+            vq.run_thumb(g, set_en_va, RET_TRAP, {RET_TRAP}, h, r0=0, r1=0, lr=RET_TRAP)
+            vq.run_thumb(g, ready_va, RET_TRAP, {RET_TRAP}, h, r0=0, lr=RET_TRAP)
+            print("[PASS] 11. Wrong model fails closed (no writes)")
+
+    print("ALL 11 NROFF QEMU TESTS PASSED!")
 
 
 if __name__ == "__main__":

@@ -417,7 +417,7 @@ def main() -> None:
     )
     plugin_test_suites = [
         "fdl_cjk", "vpatch", "lut17", "hdrgm", "sfx", "flash", "timelapse", "shutoff", "burst", "sdfix",
-        "menubg", "cnlang", "wfm", "custom", "lidareye", "devlink", "allplg", "netssh", "lumixlab",
+        "menubg", "cnlang", "wfm", "custom", "lidareye", "nroff", "devlink", "allplg", "netssh", "lumixlab",
     ]
     ap.add_argument(
         "--with-plugin-tests",
@@ -688,7 +688,8 @@ def main() -> None:
             "# spktr.s5p\n"
             "# Unstable test plugins (not yet real-hardware verified):\n"
             "# lidareye.s5p\n"
-            "# nroff.s5p  # Experimental: 0% video NR/sharpening, boot-time RAM patch, restart to apply\n"
+            "# Experimental (real-hardware tested, opt-in; default OFF):\n"
+            "# nroff.s5p  # 0% video NR/sharpening, boot-time RAM patch, restart to apply\n"
         )
         (mods_out_dir / "LIST.TXT").write_text(default_list, encoding="utf-8")
 
@@ -852,7 +853,7 @@ def main() -> None:
     if args.all_tests:
         extra_suites.extend([
             "fdl_cjk", "vpatch", "lut17", "hdrgm", "sfx", "flash", "timelapse", "shutoff", "burst", "sdfix",
-            "menubg", "cnlang", "wfm", "custom", "lidareye", "devlink", "allplg", "netssh", "lumixlab", "pvc03v", "deploy",
+            "menubg", "cnlang", "wfm", "custom", "lidareye", "nroff", "devlink", "allplg", "netssh", "lumixlab", "pvc03v", "deploy",
         ])
     else:
         if args.with_plugin_tests:

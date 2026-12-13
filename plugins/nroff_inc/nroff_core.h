@@ -73,6 +73,9 @@ static inline void nrof_core_write_u16(const NrofCoreCtx *c, uint32_t va, uint16
         c->icache_sync_smp(lo, 2u);
 }
 
+/* "MC801" is only the family gate; the 12 target halfwords are the V2.90
+ * version fingerprint. A different MC801 build fails closed in
+ * nrof_core_check() before any write. */
 static inline int nrof_core_model_ok(void) {
     return (nrof_core_rd16(NROF_CORE_MODEL_VA + 0u) == 0x434Du && /* 'M' 'C' */
             nrof_core_rd16(NROF_CORE_MODEL_VA + 2u) == 0x3038u && /* '8' '0' */
@@ -134,10 +137,16 @@ static inline void nrof_core_write_if_needed(const NrofCoreCtx *c, uint32_t va, 
         nrof_core_write_u16(c, va, val);
 }
 
-/* 3-halfword sites are ldr/movw/branch (or table data). Apply order is
- * middle -> last -> first so no intermediate stream runs a half-written
- * 32-bit instruction with a bad literal. Restore order is last -> first ->
- * middle for the same reason. 1-halfword sites are trivially atomic. */
+/* 3-halfword sites are "ldr + 32-bit movw" -> "movs + 16-bit b + nop".
+ * Apply order middle -> last -> first; restore order last -> first -> middle.
+ * The order makes the 16-bit branch appear before the 32-bit movw is fully
+ * replaced, so every intermediate stream branches over the half-written
+ * literal instead of executing it. The branch target is the final target; the
+ * only transient difference is that the preceding movs may not have run yet.
+ * Apply/restore therefore only run when the video pipeline is not executing
+ * these functions: apply at on_config_ready() before video is live, restore
+ * after the recording / Live-View gates in on_deinit(). 1-halfword sites are
+ * trivially atomic. */
 static inline int nrof_core_write_site(NrofCoreCtx *c, const NrofCoreSite *s, int patched) {
     if (s->count == 3u) {
         if (patched) {
@@ -157,8 +166,13 @@ static inline int nrof_core_write_site(NrofCoreCtx *c, const NrofCoreSite *s, in
 }
 
 static inline int nrof_core_apply(NrofCoreCtx *c) {
-    if (!c || !c->dcache_clean_inv || !c->icache_sync_smp)
+    if (!c || !c->dcache_clean_inv || !c->icache_sync_smp) {
+        if (c) {
+            c->bad_site = 0xFFFFFFFFu;
+            c->rc = NROF_CORE_RC_WRITE_FAIL;
+        }
         return 0;
+    }
     for (uint32_t i = 0u; i < NROF_CORE_SITE_COUNT; ++i) {
         if (!nrof_core_write_site(c, &g_nrof_core_sites[i], 1)) {
             c->bad_site = i;
@@ -170,8 +184,13 @@ static inline int nrof_core_apply(NrofCoreCtx *c) {
 }
 
 static inline int nrof_core_restore(NrofCoreCtx *c) {
-    if (!c || !c->dcache_clean_inv || !c->icache_sync_smp)
+    if (!c || !c->dcache_clean_inv || !c->icache_sync_smp) {
+        if (c) {
+            c->bad_site = 0xFFFFFFFFu;
+            c->rc = NROF_CORE_RC_WRITE_FAIL;
+        }
         return 0;
+    }
     for (uint32_t i = 0u; i < NROF_CORE_SITE_COUNT; ++i) {
         if (!nrof_core_write_site(c, &g_nrof_core_sites[i], 0)) {
             c->bad_site = i;

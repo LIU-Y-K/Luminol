@@ -87,14 +87,28 @@ static inline uint8_t nrof_rd8(uint32_t va) {
 }
 
 static int nrof_is_recording(void) {
+    /* 0x0B3939D8 is Bank-0 cached DRAM written by the firmware (possibly on
+     * another core). Drop the line before reading, or a stale 0 could let the
+     * deinit path rewrite video code while the encoder is active. */
+    if (s_sys && s_sys->dcache_clean_inv)
+        s_sys->dcache_clean_inv(NROF_REC_FLAG_VA, 1u);
+    else
+        return 1; /* unknown state: fail closed, do not rewrite code */
     return (nrof_rd8(NROF_REC_FLAG_VA) != 0u) ? 1 : 0;
 }
 
 /* Only used for on_deinit(UNLOAD): do not rewrite code while Live View is
- * running. Power-off is allowed because the shutdown path has stopped video. */
+ * running. Power-off is allowed because the shutdown path has stopped video.
+ * If the screen state cannot be read, assume Live View (skip the restore);
+ * a patch left in RAM is harmless and the next boot restores stock. */
 static int nrof_is_live_view(void) {
+    /* The Luminol panel is an overlay: the firmware Live View pipeline keeps
+     * running behind it even though the OSD screen class may change. Treat an
+     * open panel as Live View for restore purposes. */
+    if (s_ui && s_ui->is_open && s_ui->is_open())
+        return 1;
     if (!s_key || !s_key->get_screen_state)
-        return 0;
+        return 1;
     S5ScreenState st;
     (void)s_key->get_screen_state(&st);
     return st.is_live_shooting ? 1 : 0;
@@ -125,7 +139,12 @@ static int32_t nrof_get_enabled(void *ctx) {
 /* The generic UI save only runs when the menu is closed. A user may toggle the
  * switch and then power off while the menu is still open, which used to throw
  * the boot request away. Persist the same "_ui.1" key immediately so the next
- * boot sees the request even in that path. */
+ * boot sees the request even in that path.
+ *
+ * Only do this for real user interaction (s_ready != 0). s5_ui_cfg_load()
+ * replays every PERSIST item through set_val() before on_config_ready(); on a
+ * boot with the switch already ON, persisting there would write a 48 KiB KV
+ * wire image to SD during the boot path, before the UI is live. */
 static void nrof_persist_enabled(int32_t v) {
     if (!s_kv || !s_kv->set_i32 || s_kv_h == S5_KV_INVALID_HANDLE)
         return;
@@ -141,7 +160,8 @@ static void nrof_set_enabled(void *ctx, int32_t v) {
 
     s_enabled = nv;
     g_nrof_diag.enabled = (uint32_t)nv;
-    nrof_persist_enabled(nv);
+    if (s_ready)
+        nrof_persist_enabled(nv);
 
     if (s_ready && s_ui && s_ui->is_open && s_ui->is_open()) {
         s_ui->invalidate();
@@ -251,7 +271,8 @@ static int nrof_on_register(const S5PluginCtx *ctx) {
             return -3 - (int)i;
     }
 
-    s_sys->log_str("[nroff] video NR/sharpening switch ready (boot-time patch, default OFF)\n");
+    if (s_sys->log_str)
+        s_sys->log_str("[nroff] video NR/sharpening switch ready (boot-time patch, default OFF)\n");
     return 0;
 }
 
@@ -285,7 +306,10 @@ static void nrof_on_config_ready(const S5PluginCtx *ctx) {
             s_applied = 1;
             g_nrof_diag.rc = NROF_RC_APPLIED;
         } else {
-            s_applied = 0;
+            /* A write failed after the anchor check passed. Best-effort
+             * rollback so the current boot is not left half-patched. */
+            (void)nrof_core_restore(&s_core);
+            s_applied = nrof_core_any_patched() ? 1 : 0;
             nrof_copy_core_diag();
         }
     } else {

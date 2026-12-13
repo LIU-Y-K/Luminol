@@ -152,7 +152,7 @@ plugins/
    └─ README.md               本文
 ```
 
-merged：
+merged（**设计草案，未随本 PR 提交**）：
 
 ```text
 plugins/
@@ -166,10 +166,10 @@ plugins/
 
 ```text
 THIRD_PARTY_NOTICES.md          S5 Unlocker MIT 完整声明
-tools/test_nroff_qemu.py        standalone 专项 QEMU（7 项）
-tools/test_vpatch_nroff_qemu.py merged 专项 QEMU（4 项）
+tools/test_nroff_qemu.py        standalone 专项 QEMU（11 项）
 tools/test_all_plugins_qemu.py  standalone 共载测试已加入 nroff.s5p
-tools/run_qemu_suite.py        standalone 注册 nroff；merged 注册 vpnroff
+tools/run_qemu_suite.py        standalone 注册 nroff
+                               （merged 的 test_vpatch_nroff_qemu.py / vpnroff 为本地草案，未提交）
 docs/user/plugins.md           第 18 节使用说明
 ```
 
@@ -198,23 +198,23 @@ python3 tools/build_devkit.py --mod-only
 # standalone
 python3 tools/run_qemu_suite.py --only nroff,allplg
 
-# merged
+# merged（设计草案，未提交）
 python3 tools/run_qemu_suite.py --only vpnroff,vpatch,allplg
 ```
 
 当前构建结果：
 
-| 项目 | standalone `nroff.s5p` | merged `v_patch.s5p` |
+| 项目 | standalone `nroff.s5p`（本 PR） | merged `v_patch`（设计草案，未提交） |
 |---|---|---|
-| 大小 | 2,732 B | 20,876 B |
-| SHA-256 | `4C1E1D8CEDEBF55E5BA53DF61CFE279C7AAEB672C0D084C7D2CCB6025405B0B7` | `0F80DF71875999E245C2490C4DB6E28EEC08AA1E9DB7784469736CBD9A8A0A19` |
-| 构建门禁 | 5/5 PASS | 5/5 PASS |
-| 专项 QEMU | `nroff` 7/7 PASS | `vpnroff` 4/4 PASS；`vpatch` 16/16 PASS |
-| 插件共载 | 19/19 PASS | 18/18 PASS |
-| 全 L2 | 20/21（仅既有 `hdrgm` 夹具超时） | 未单独跑全 L2 |
-| 真机 | **实测有效** | 仅 QEMU |
+| 大小 | 2,828 B | — |
+| SHA-256 | `DADA606C4D303D59485677383C6A9C7230BD1B1B593AD3C835CC6013023D93F6` | — |
+| 构建门禁 | 5/5 PASS | — |
+| 专项 QEMU | `nroff` 11/11 PASS | — |
+| 插件共载 | 19/19 PASS（提交分支） | — |
+| 真机 | 历史版本实测有效；本次审阅修复仅 QEMU 验证 | — |
 
 > `--sanitize-host` 在本机因缺少 libasan/libubsan 未跑；L3 `pvc03v` 需 Linux 环境。
+> merged 版的 `v_patch` 改动、`test_vpatch_nroff_qemu.py` 与 `vpnroff` 套件均为本地设计草案，未随本 PR 提交。
 
 ---
 
