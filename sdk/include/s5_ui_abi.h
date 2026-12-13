@@ -387,6 +387,8 @@ int        s5_ui_cfg_load_owner(int32_t owner_slot);
 int        s5_ui_cfg_save(void);
 void       s5_ui_reset_defaults(void);
 void       s5_ui_refresh_system_pages(void);
+void       s5_ui_process_pending_ops(void);
+void       s5_ui_flush_pre_poweroff(void);
 
 /* Renderer entrypoints (implemented in s5_ui_render.c) */
 void       s5_ui_ensure_cjk_font(void);

@@ -143,6 +143,22 @@ static void         (*s_dialog_cb)(void *ctx, int32_t btn_idx) = 0;
 static S5UiHandle     s_sys_l2_plgs   = S5_UI_INVALID_HANDLE;
 static S5UiHandle     s_sys_l2_keymap = S5_UI_INVALID_HANDLE;
 static char           s_act_labels[S5_KEY_MAX_ACTIONS][32];
+static char           s_plg_row_labels[S5_PLUGIN_CATALOG_MAX][S5_PLUGIN_NAME_MAX];
+
+#define UI_PLG_OP_NONE       0u
+#define UI_PLG_OP_ENABLE     1u
+#define UI_PLG_OP_DISABLE    2u
+#define UI_PLG_REORDER_DEBOUNCE_MS 600u
+
+static S5TryLock      s_plg_op_busy       = S5_TRYLOCK_INIT;
+static uint8_t        s_plg_op_kind       = UI_PLG_OP_NONE;
+static char           s_plg_op_name[S5_PLUGIN_NAME_MAX];
+static uint8_t        s_plg_scan_pending  = 0u;
+static uint8_t        s_plg_reorder_dirty = 0u;
+static uint8_t        s_plg_shared_dirty  = 0u;
+static uint32_t       s_plg_reorder_ms    = 0u;
+static uint8_t        s_plg_mgr_entered   = 0u;
+static char           s_plg_toast_buf[S5_UI_TOAST_MAX];
 
 static S5UiHandle     s_mgr_vis_ids[S5_UI_PAGE_MAX_VIS];
 static S5UiHandle     s_mgr_l1_ids[S5_UI_MAX_PAGES];
@@ -457,7 +473,7 @@ static uint32_t ui_collect_l1_tabs(S5UiHandle *out_ids, uint32_t max_ids) {
     uint32_t n = 0u;
     S5UiPageSlot *pages = 0;
     uint32_t pcap = ui_load_pages(&pages);
-    /* 1. Plugin-registered L1 tabs first (strict LIST.TXT order!) */
+    /* 1. Plugin-registered L1 tabs first, dynamically sorted by catalog order_rank! */
     for (uint32_t p = 1u; p < pcap && n < max_ids; ++p) {
         if (!pages[p].used || pages[p].level != S5_UI_PAGE_LEVEL_L1)
             continue;
@@ -465,6 +481,22 @@ static uint32_t ui_collect_l1_tabs(S5UiHandle *out_ids, uint32_t max_ids) {
             continue;
         if (out_ids) out_ids[n] = (S5UiHandle)p;
         n++;
+    }
+    if (out_ids && n > 1u) {
+        for (uint32_t i = 1u; i < n; ++i) {
+            S5UiHandle key_id = out_ids[i];
+            uint32_t key_rank = s5_plugin_get_order_rank((int32_t)pages[key_id].owner_slot);
+            uint32_t j = i;
+            while (j > 0u) {
+                S5UiHandle prev_id = out_ids[j - 1u];
+                uint32_t prev_rank = s5_plugin_get_order_rank((int32_t)pages[prev_id].owner_slot);
+                if (prev_rank < key_rank || (prev_rank == key_rank && prev_id <= key_id))
+                    break;
+                out_ids[j] = prev_id;
+                j--;
+            }
+            out_ids[j] = key_id;
+        }
     }
     /* 2. Legacy S5_UI_PAGE_ROOT (slot 0, "插件功能") ONLY if plugins registered items/L2 under it */
     if (n < max_ids && pcap > 0u && pages[0].used && pages[0].level == S5_UI_PAGE_LEVEL_L1 &&
@@ -524,6 +556,63 @@ static void ui_clamp_nav_top(void) {
     }
 }
 
+static void ui_reanchor_to_page(S5UiHandle target_page, int preserve_cursor) {
+    if (target_page < 0 || (uint32_t)target_page >= s_page_cap || !s_pages[target_page].used)
+        return;
+    uint32_t l1_cnt = ui_collect_l1_tabs(s_mgr_l1_ids, S5_UI_MAX_PAGES);
+    if (l1_cnt == 0u) return;
+
+    S5UiHandle target_l1 = target_page;
+    S5UiHandle target_l2 = S5_UI_INVALID_HANDLE;
+    if (s_pages[target_page].level == S5_UI_PAGE_LEVEL_L2) {
+        target_l2 = target_page;
+        target_l1 = (S5UiHandle)s_pages[target_page].parent_page;
+    } else if (s_pages[target_page].level != S5_UI_PAGE_LEVEL_L1) {
+        return;
+    }
+
+    for (uint32_t i = 0u; i < l1_cnt; ++i) {
+        if (s_mgr_l1_ids[i] == target_l1) {
+            s_l1_sel = (uint8_t)i;
+            ui_clamp_rail_scroll(s_l1_sel, l1_cnt, &s_l1_scroll);
+            break;
+        }
+    }
+    if (target_l2 >= 0) {
+        uint32_t l2_cnt = ui_collect_l2_tabs(target_l1, s_mgr_l2_ids, S5_UI_MAX_PAGES);
+        for (uint32_t j = 0u; j < l2_cnt; ++j) {
+            if (s_mgr_l2_ids[j] == target_l2) {
+                s_l2_sel = (uint8_t)j;
+                ui_clamp_rail_scroll(s_l2_sel, l2_cnt, &s_l2_scroll);
+                break;
+            }
+        }
+    }
+    s_nav[0].page = target_page;
+    if (!preserve_cursor) {
+        g_ui_state.nav_depth = 1u;
+        s_nav[0].cursor = 0u;
+        s_nav[0].scroll_top = 0u;
+    }
+    ui_clamp_nav_top();
+    s5_dmb_sy();
+}
+
+static void ui_check_plg_mgr_transition(S5UiHandle content_page) {
+    if (!g_ui_state.visible)
+        return;
+    if (s_sys_l2_plgs >= 0 && content_page == s_sys_l2_plgs) {
+        if (!s_plg_mgr_entered) {
+            s_plg_mgr_entered  = 1u;
+            s_plg_scan_pending = 1u;
+        }
+    } else if (s_plg_mgr_entered) {
+        s_plg_mgr_entered = 0u;
+        if (s_plg_reorder_dirty)
+            s_plg_reorder_ms = 0u;
+    }
+}
+
 static void ui_sync_active_content_page(int reset_list_cursor) {
     uint32_t l1_cnt = ui_collect_l1_tabs(s_mgr_l1_ids, S5_UI_MAX_PAGES);
     if (l1_cnt == 0u) {
@@ -536,6 +625,7 @@ static void ui_sync_active_content_page(int reset_list_cursor) {
             s_nav[0].scroll_top = 0u;
         }
         ui_clamp_nav_top();
+        ui_check_plg_mgr_transition(S5_UI_PAGE_ROOT);
         return;
     }
 
@@ -563,6 +653,7 @@ static void ui_sync_active_content_page(int reset_list_cursor) {
         s_nav[0].scroll_top = 0u;
     }
     ui_clamp_nav_top();
+    ui_check_plg_mgr_transition(content_page);
     s5_dmb_sy();
 }
 
@@ -698,7 +789,8 @@ void s5_ui_rollback_owner(int32_t owner_slot) {
         s_focus_zone = S5_UI_FOCUS_L1;
         ui_sync_active_content_page(1);
     } else {
-        ui_clamp_nav_top();
+        /* Re-anchor L1/L2 rail indices by handle so removing an earlier plugin L1 tab never shifts focus */
+        ui_reanchor_to_page(s_nav[0].page, 1);
     }
     s5_dmb_sy();
 }
@@ -993,6 +1085,7 @@ void s5_ui_open(S5UiHandle page) {
     g_ui_state.open_count++;
     g_ui_state.visible = 1u;
     g_ui_diag.captured = 0u;
+    ui_check_plg_mgr_transition(s_nav[0].page);
     s5_ui_diag_event("OPEN", (uint32_t)page, g_ui_state.gpu_ready, g_ui_state.egl_epoch);
 #ifndef S5_HOST_TEST
     s5_ui_ensure_cjk_font();
@@ -1013,6 +1106,9 @@ void s5_ui_close(int save_cfg) {
     (void)s5_atomic_fetch_add_u32(&s_dialog_seq, 1u);
     if (save_cfg && (g_ui_state.cfg_status == S5_UI_CFG_DIRTY || g_kv_state.dirty != 0u))
         (void)s5_ui_cfg_save();
+    s_plg_mgr_entered = 0u;
+    if (s_plg_reorder_dirty)
+        s_plg_reorder_ms = 0u;
     g_ui_state.visible = 0u;
     s5_ui_diag_event("CLOS", (uint32_t)save_cfg, g_ui_state.render_count, g_ui_state.vg_err_cnt);
 #ifndef S5_HOST_TEST
@@ -1209,6 +1305,9 @@ static int ui_is_shutter_key(uint32_t key) {
     return (key == S5_UI_KEY_SHUTTER_HALF || key == S5_UI_KEY_SHUTTER_FULL);
 }
 
+static void ui_sys_on_plg_move(uint32_t cat_idx, int delta);
+static void ui_sys_on_plg_detail(void *ctx);
+
 int s5_ui_handle_key(uint32_t key) {
     /* 0. Active Modal Dialog captures ALL keys exclusively until dismissed! */
     if (s_dialog.active) {
@@ -1399,13 +1498,40 @@ int s5_ui_handle_key(uint32_t key) {
         if (s_items[cur_id].spec.kind == S5_UI_SUBPAGE)
             ui_adjust_item(cur_id, +1, 0);
     } else if (key == S5_UI_KEY_DIAL_L && count > 0u && top->cursor < count) {
-        ui_adjust_item(s_mgr_vis_ids[top->cursor], -1, 0);
+        S5UiHandle cur_id = s_mgr_vis_ids[top->cursor];
+        if (s_sys_l2_plgs >= 0 && top->page == s_sys_l2_plgs &&
+            s_items[cur_id].spec.plugin_fourcc == S5_UI_FOURCC_SYS &&
+            s_items[cur_id].spec.item_id >= 0xF101u &&
+            s_items[cur_id].spec.item_id < (uint16_t)(0xF101u + S5_PLUGIN_CATALOG_MAX)) {
+            ui_sys_on_plg_move((uint32_t)(s_items[cur_id].spec.item_id - 0xF101u), -1);
+        } else {
+            ui_adjust_item(cur_id, -1, 0);
+        }
     } else if (key == S5_UI_KEY_DIAL_R && count > 0u && top->cursor < count) {
-        ui_adjust_item(s_mgr_vis_ids[top->cursor], +1, 0);
+        S5UiHandle cur_id = s_mgr_vis_ids[top->cursor];
+        if (s_sys_l2_plgs >= 0 && top->page == s_sys_l2_plgs &&
+            s_items[cur_id].spec.plugin_fourcc == S5_UI_FOURCC_SYS &&
+            s_items[cur_id].spec.item_id >= 0xF101u &&
+            s_items[cur_id].spec.item_id < (uint16_t)(0xF101u + S5_PLUGIN_CATALOG_MAX)) {
+            ui_sys_on_plg_move((uint32_t)(s_items[cur_id].spec.item_id - 0xF101u), +1);
+        } else {
+            ui_adjust_item(cur_id, +1, 0);
+        }
     } else if ((key == S5_UI_KEY_SET || key == S5_UI_KEY_CENTER) && count > 0u && top->cursor < count) {
         ui_adjust_item(s_mgr_vis_ids[top->cursor], +1, 1);
     } else if (key == S5_UI_KEY_DISP) {
-        ui_on_disp_full_text(l1_cnt, l2_cnt);
+        if (s_sys_l2_plgs >= 0 && top->page == s_sys_l2_plgs && count > 0u && top->cursor < count) {
+            S5UiHandle cur_id = s_mgr_vis_ids[top->cursor];
+            if (s_items[cur_id].spec.plugin_fourcc == S5_UI_FOURCC_SYS &&
+                s_items[cur_id].spec.item_id >= 0xF101u &&
+                s_items[cur_id].spec.item_id < (uint16_t)(0xF101u + S5_PLUGIN_CATALOG_MAX)) {
+                ui_sys_on_plg_detail((void *)(uintptr_t)(s_items[cur_id].spec.item_id - 0xF101u));
+            } else {
+                ui_on_disp_full_text(l1_cnt, l2_cnt);
+            }
+        } else {
+            ui_on_disp_full_text(l1_cnt, l2_cnt);
+        }
     } else if (ui_is_back_key(key)) {
         if (g_ui_state.nav_depth > 1u) {
             g_ui_state.nav_depth--;
@@ -1525,6 +1651,9 @@ void s5_ui_on_poll_tick(uint32_t elapsed_ms) {
 
     if (need_redraw)
         ui_commit_now(force_redraw);
+
+    /* 5. Drain pending plugin manager safepoint operations (outside UI render/cb & sched) */
+    s5_ui_process_pending_ops();
 
 #ifndef S5_HOST_TEST
     if (g_ui_diag.need_flush && !s5_ui_is_rendering()) {
@@ -1884,36 +2013,95 @@ static const char *ui_plg_status_text(uint8_t status) {
 
 static void ui_sys_fmt_global_summary(void *ctx, char *buf, uint32_t max_len) {
     (void)ctx;
-    ui_fmt_int(buf, max_len, (int32_t)g_plugin_ledger.loaded_count);
-    ui_strcat_lim(buf, " 个插件", max_len);
+    char nbuf[16];
+    uint32_t cat_cnt = s5_plugin_catalog_count();
+    uint32_t free_kb = s5_plugin_arena_free_bytes() / 1024u;
+    buf[0] = '\0';
+    ui_fmt_int(nbuf, sizeof(nbuf), (int32_t)g_plugin_ledger.loaded_count);
+    ui_strcat_lim(buf, nbuf, max_len);
+    if (cat_cnt > 0u) {
+        ui_strcat_lim(buf, "/", max_len);
+        ui_fmt_int(nbuf, sizeof(nbuf), (int32_t)cat_cnt);
+        ui_strcat_lim(buf, nbuf, max_len);
+    }
+    ui_strcat_lim(buf, " · ", max_len);
+    ui_fmt_int(nbuf, sizeof(nbuf), (int32_t)free_kb);
+    ui_strcat_lim(buf, nbuf, max_len);
+    ui_strcat_lim(buf, "KB", max_len);
+}
+
+static int ui_streq_ci(const char *a, const char *b) {
+    if (!a || !b) return 0;
+    while (*a && *b) {
+        char ca = (*a >= 'a' && *a <= 'z') ? (char)(*a - 32) : *a;
+        char cb = (*b >= 'a' && *b <= 'z') ? (char)(*b - 32) : *b;
+        if (ca != cb) return 0;
+        a++; b++;
+    }
+    return (*a == '\0' && *b == '\0');
 }
 
 static int32_t ui_sys_get_plg_ok(void *ctx) {
-    const S5PluginRecord *rec = (const S5PluginRecord *)ctx;
-    return (rec && rec->status == S5_PLG_OK) ? 1 : 0;
+    uint32_t idx = (uint32_t)(uintptr_t)ctx;
+    S5PluginCatalogEntry ent;
+    if (s5_plugin_catalog_get(idx, &ent) != S5_OK)
+        return 0;
+    if (ent.ledger_slot >= 0 && (uint32_t)ent.ledger_slot < S5_PLUGIN_MAX_COUNT)
+        return (g_plugin_ledger.records[ent.ledger_slot].status == S5_PLG_OK) ? 1 : 0;
+    return ent.enabled ? 1 : 0;
 }
 
 static void ui_sys_fmt_plg_status(void *ctx, char *buf, uint32_t max_len) {
-    const S5PluginRecord *rec = (const S5PluginRecord *)ctx;
-    ui_strcpy_lim(buf, rec ? ui_plg_status_text(rec->status) : "未知", max_len);
+    uint32_t idx = (uint32_t)(uintptr_t)ctx;
+    S5PluginCatalogEntry ent;
+    if (s5_plugin_catalog_get(idx, &ent) != S5_OK) {
+        ui_strcpy_lim(buf, "未知", max_len);
+        return;
+    }
+    if (s_plg_op_kind != UI_PLG_OP_NONE && ui_streq_ci(s_plg_op_name, ent.name)) {
+        ui_strcpy_lim(buf, "处理中...", max_len);
+        return;
+    }
+    if (ent.ledger_slot >= 0 && (uint32_t)ent.ledger_slot < S5_PLUGIN_MAX_COUNT) {
+        uint8_t st = g_plugin_ledger.records[ent.ledger_slot].status;
+        if (st == S5_PLG_OK) {
+            ui_strcpy_lim(buf, "已启用", max_len);
+            return;
+        }
+        if (st == S5_PLG_UNLOADED) {
+            ui_strcpy_lim(buf, "已关闭", max_len);
+            return;
+        }
+        ui_strcpy_lim(buf, ui_plg_status_text(st), max_len);
+        return;
+    }
+    ui_strcpy_lim(buf, ent.enabled ? "已启用" : "已关闭", max_len);
 }
 
 static void ui_sys_fmt_no_plg(void *ctx, char *buf, uint32_t max_len) {
     (void)ctx;
-    ui_strcpy_lim(buf, g_plugin_ledger.list_found ? "清单为空" : "无 LIST.TXT", max_len);
+    ui_strcpy_lim(buf, g_plugin_ledger.list_found ? "MODS 无插件" : "未发现 .s5p", max_len);
 }
 
 static void ui_sys_on_plg_detail(void *ctx) {
-    const S5PluginRecord *rec = (const S5PluginRecord *)ctx;
-    if (!rec) return;
+    uint32_t idx = (uint32_t)(uintptr_t)ctx;
+    if (idx >= S5_PLUGIN_CATALOG_MAX) return;
+    S5PluginCatalogEntry ent;
+    if (s5_plugin_catalog_get(idx, &ent) != S5_OK) return;
+    ui_strcpy_lim(s_plg_row_labels[idx], ent.name, sizeof(s_plg_row_labels[idx]));
+
+    const S5PluginRecord *rec = (ent.ledger_slot >= 0 && (uint32_t)ent.ledger_slot < S5_PLUGIN_MAX_COUNT)
+        ? &g_plugin_ledger.records[ent.ledger_slot] : 0;
 
     char nbuf[16];
     s_plg_dlg_msg[0] = '\0';
-    ui_strcat_lim(s_plg_dlg_msg, "状态: ", sizeof(s_plg_dlg_msg));
-    ui_strcat_lim(s_plg_dlg_msg, ui_plg_status_text(rec->status), sizeof(s_plg_dlg_msg));
+    ui_strcat_lim(s_plg_dlg_msg, "序号: #", sizeof(s_plg_dlg_msg));
+    ui_fmt_int(nbuf, sizeof(nbuf), (int32_t)(idx + 1u));
+    ui_strcat_lim(s_plg_dlg_msg, nbuf, sizeof(s_plg_dlg_msg));
+    ui_strcat_lim(s_plg_dlg_msg, "  状态: ", sizeof(s_plg_dlg_msg));
 
-    if (rec->status == S5_PLG_OK) {
-        ui_strcat_lim(s_plg_dlg_msg, "\n代码: ", sizeof(s_plg_dlg_msg));
+    if (rec && rec->status == S5_PLG_OK) {
+        ui_strcat_lim(s_plg_dlg_msg, "已启用\n代码: ", sizeof(s_plg_dlg_msg));
         ui_fmt_int(nbuf, sizeof(nbuf), (int32_t)rec->payload_size);
         ui_strcat_lim(s_plg_dlg_msg, nbuf, sizeof(s_plg_dlg_msg));
         ui_strcat_lim(s_plg_dlg_msg, " B  数据: ", sizeof(s_plg_dlg_msg));
@@ -1921,25 +2109,202 @@ static void ui_sys_on_plg_detail(void *ctx) {
         ui_strcat_lim(s_plg_dlg_msg, nbuf, sizeof(s_plg_dlg_msg));
         ui_strcat_lim(s_plg_dlg_msg, " B\n基址: ", sizeof(s_plg_dlg_msg));
         ui_append_hex8(s_plg_dlg_msg, sizeof(s_plg_dlg_msg), rec->load_base);
-    } else if (rec->status == S5_PLG_UNLOADED) {
-        ui_strcat_lim(s_plg_dlg_msg, "\n该插件当前已热卸载\n可通过 DevLink 重新加载", sizeof(s_plg_dlg_msg));
+        ui_strcat_lim(s_plg_dlg_msg, "\nSET开关 · 拨轮调序", sizeof(s_plg_dlg_msg));
+    } else if (!rec || rec->status == S5_PLG_UNLOADED) {
+        ui_strcat_lim(s_plg_dlg_msg, "已关闭\n配置已保留在 KV 中\nSET一键启用 · 拨轮调序", sizeof(s_plg_dlg_msg));
     } else {
+        ui_strcat_lim(s_plg_dlg_msg, ui_plg_status_text(rec->status), sizeof(s_plg_dlg_msg));
         ui_strcat_lim(s_plg_dlg_msg, "\n错误码: ", sizeof(s_plg_dlg_msg));
         ui_fmt_int(nbuf, sizeof(nbuf), (int32_t)rec->status);
         ui_strcat_lim(s_plg_dlg_msg, nbuf, sizeof(s_plg_dlg_msg));
         ui_strcat_lim(s_plg_dlg_msg, "  返回: ", sizeof(s_plg_dlg_msg));
         ui_fmt_int(nbuf, sizeof(nbuf), rec->init_rc);
         ui_strcat_lim(s_plg_dlg_msg, nbuf, sizeof(s_plg_dlg_msg));
-        ui_strcat_lim(s_plg_dlg_msg, "\n请检查 MODS\\LIST.TXT", sizeof(s_plg_dlg_msg));
+        ui_strcat_lim(s_plg_dlg_msg, "\n按 SET 重试加载", sizeof(s_plg_dlg_msg));
     }
 
     S5UiDialogSpec dlg;
     uint8_t *dp = (uint8_t *)&dlg;
     for (uint32_t i = 0u; i < sizeof(dlg); ++i) dp[i] = 0u;
-    dlg.title    = rec->name;
+    dlg.title    = s_plg_row_labels[idx];
     dlg.message  = s_plg_dlg_msg;
     dlg.btn_left = "确定";
     (void)s5_ui_show_dialog(&dlg);
+}
+
+static void ui_sys_on_plg_toggle(void *ctx) {
+    uint32_t idx = (uint32_t)(uintptr_t)ctx;
+    if (s_plg_op_kind != UI_PLG_OP_NONE) {
+        s5_ui_toast("请稍候，正在切换插件", 1200u);
+        return;
+    }
+    S5PluginCatalogEntry ent;
+    if (s5_plugin_catalog_get(idx, &ent) != S5_OK)
+        return;
+
+    int is_active = (ent.ledger_slot >= 0 && (uint32_t)ent.ledger_slot < S5_PLUGIN_MAX_COUNT &&
+                     g_plugin_ledger.records[ent.ledger_slot].status == S5_PLG_OK) ? 1 : 0;
+    ui_strcpy_lim(s_plg_op_name, ent.name, sizeof(s_plg_op_name));
+    s5_dmb_sy();
+    s_plg_op_kind = is_active ? UI_PLG_OP_DISABLE : UI_PLG_OP_ENABLE;
+    s5_dmb_sy();
+
+    s_plg_toast_buf[0] = '\0';
+    ui_strcat_lim(s_plg_toast_buf, is_active ? "正在关闭 " : "正在启用 ", sizeof(s_plg_toast_buf));
+    ui_strcat_lim(s_plg_toast_buf, ent.name, sizeof(s_plg_toast_buf));
+    s5_ui_toast(s_plg_toast_buf, 1200u);
+}
+
+static void ui_sys_on_plg_move(uint32_t cat_idx, int delta) {
+    if (s_plg_op_kind != UI_PLG_OP_NONE) return;
+    int shared = 0;
+    int new_idx = s5_plugin_catalog_move(cat_idx, delta, &shared);
+    if (new_idx < 0) return;
+
+    s_plg_reorder_dirty = 1u;
+    s_plg_reorder_ms    = (g_ui_state.now_ms != 0u) ? g_ui_state.now_ms : 1u;
+    if (shared)
+        s_plg_shared_dirty = 1u;
+
+    s5_ui_refresh_system_pages();
+    if (s_sys_l2_plgs >= 0 && g_ui_state.nav_depth >= 1u && s_nav[0].page == s_sys_l2_plgs) {
+        s_nav[0].cursor = (uint32_t)new_idx;
+        ui_reanchor_to_page(s_sys_l2_plgs, 1);
+    }
+
+    S5PluginCatalogEntry ent;
+    if (s5_plugin_catalog_get((uint32_t)new_idx, &ent) == S5_OK) {
+        char nbuf[12];
+        s_plg_toast_buf[0] = '\0';
+        ui_strcat_lim(s_plg_toast_buf, "#", sizeof(s_plg_toast_buf));
+        ui_fmt_int(nbuf, sizeof(nbuf), new_idx + 1);
+        ui_strcat_lim(s_plg_toast_buf, nbuf, sizeof(s_plg_toast_buf));
+        ui_strcat_lim(s_plg_toast_buf, " ", sizeof(s_plg_toast_buf));
+        ui_strcat_lim(s_plg_toast_buf, ent.name, sizeof(s_plg_toast_buf));
+        s5_ui_toast(s_plg_toast_buf, 1000u);
+    }
+}
+
+void s5_ui_process_pending_ops(void) {
+    if (s_plg_op_kind == UI_PLG_OP_NONE && !s_plg_scan_pending && !s_plg_reorder_dirty)
+        return;
+#ifndef S5_HOST_TEST
+    if (s5_ui_is_rendering())
+        return;
+#endif
+    if (s5_ui_is_cb_active() || s5_sched_is_busy())
+        return;
+    if (!s5_trylock_acquire(&s_plg_op_busy))
+        return;
+
+    /* 1. Auto-scan A:\MODS\*.s5p when entering Plugin Management */
+    if (s_plg_scan_pending) {
+        s_plg_scan_pending = 0u;
+        S5UiHandle saved_page = (g_ui_state.nav_depth >= 1u) ? s_nav[0].page : S5_UI_INVALID_HANDLE;
+        int added = s5_plugin_catalog_scan_sd();
+        s5_ui_refresh_system_pages();
+        if (saved_page >= 0)
+            ui_reanchor_to_page(saved_page, 1);
+        if (added > 0) {
+            char nbuf[12];
+            s_plg_toast_buf[0] = '\0';
+            ui_strcat_lim(s_plg_toast_buf, "新发现 ", sizeof(s_plg_toast_buf));
+            ui_fmt_int(nbuf, sizeof(nbuf), added);
+            ui_strcat_lim(s_plg_toast_buf, nbuf, sizeof(s_plg_toast_buf));
+            ui_strcat_lim(s_plg_toast_buf, " 个插件", sizeof(s_plg_toast_buf));
+            s5_ui_toast(s_plg_toast_buf, 1400u);
+        }
+        if (g_ui_state.visible)
+            ui_commit_now(1);
+    }
+
+    /* 2. Pending one-click hot enable / disable */
+    if (s_plg_op_kind != UI_PLG_OP_NONE) {
+        uint8_t op = s_plg_op_kind;
+        char name[S5_PLUGIN_NAME_MAX];
+        ui_strcpy_lim(name, s_plg_op_name, sizeof(name));
+        s_plg_op_kind = UI_PLG_OP_NONE;
+        s_plg_op_name[0] = '\0';
+
+        S5UiHandle saved_page = (g_ui_state.nav_depth >= 1u) ? s_nav[0].page : S5_UI_INVALID_HANDLE;
+        uint8_t saved_zone = s_focus_zone;
+
+        int rc = s5_plugin_set_enabled(name, (op == UI_PLG_OP_ENABLE) ? 1 : 0);
+        s5_ui_refresh_system_pages();
+        if (saved_page >= 0 && saved_page == s_sys_l2_plgs) {
+            int ci = s5_plugin_catalog_find(name);
+            if (ci >= 0)
+                s_nav[0].cursor = (uint32_t)ci;
+            ui_reanchor_to_page(s_sys_l2_plgs, 1);
+            s_focus_zone = saved_zone;
+        } else if (saved_page >= 0) {
+            ui_reanchor_to_page(saved_page, 1);
+        }
+
+        s_plg_toast_buf[0] = '\0';
+        if (rc == S5_OK) {
+            ui_strcat_lim(s_plg_toast_buf, (op == UI_PLG_OP_ENABLE) ? "已启用 " : "已关闭 ", sizeof(s_plg_toast_buf));
+            ui_strcat_lim(s_plg_toast_buf, name, sizeof(s_plg_toast_buf));
+        } else if (rc == (int)S5_PLG_NEEDS_REBOOT) {
+            ui_strcpy_lim(s_plg_toast_buf, "已更新清单，重启后生效", sizeof(s_plg_toast_buf));
+        } else if (rc == S5_ERR_BUSY) {
+            ui_strcpy_lim(s_plg_toast_buf, "插件繁忙或被其他插件依赖", sizeof(s_plg_toast_buf));
+        } else if (rc == (int)S5_PLG_ERR_OOM) {
+            ui_strcpy_lim(s_plg_toast_buf, "插件内存不足，请先关闭其他", sizeof(s_plg_toast_buf));
+        } else if (rc == (int)S5_PLG_ERR_CRC) {
+            ui_strcpy_lim(s_plg_toast_buf, "插件 CRC 校验失败", sizeof(s_plg_toast_buf));
+        } else if (rc == (int)S5_PLG_ERR_INIT) {
+            ui_strcpy_lim(s_plg_toast_buf, "初始化失败(可能存在互斥冲突)", sizeof(s_plg_toast_buf));
+        } else {
+            ui_strcpy_lim(s_plg_toast_buf, "插件切换失败", sizeof(s_plg_toast_buf));
+        }
+        s5_ui_toast(s_plg_toast_buf, 1800u);
+        if (g_ui_state.visible)
+            ui_commit_now(1);
+    }
+
+    /* 3. Debounced LIST.TXT reorder persistence + Scheme A shared-hook reconciliation */
+    if (s_plg_reorder_dirty) {
+        int due = (!g_ui_state.visible || s_plg_reorder_ms == 0u ||
+                   (g_ui_state.nav_depth >= 1u && s_nav[0].page != s_sys_l2_plgs) ||
+                   (uint32_t)(g_ui_state.now_ms - s_plg_reorder_ms) >= UI_PLG_REORDER_DEBOUNCE_MS) ? 1 : 0;
+        if (due) {
+            s_plg_reorder_dirty = 0u;
+            int need_reconcile = s_plg_shared_dirty ? 1 : 0;
+            s_plg_shared_dirty = 0u;
+
+            S5UiHandle saved_page = (g_ui_state.nav_depth >= 1u) ? s_nav[0].page : S5_UI_INVALID_HANDLE;
+            uint32_t saved_cursor = (g_ui_state.nav_depth >= 1u) ? s_nav[0].cursor : 0u;
+            uint8_t saved_zone = s_focus_zone;
+
+            int src = s5_plugin_list_save();
+            int rrc = 0;
+            if (need_reconcile) {
+                rrc = s5_plugin_reconcile_shared_hooks();
+                s5_ui_refresh_system_pages();
+                if (saved_page >= 0) {
+                    s_nav[0].cursor = saved_cursor;
+                    ui_reanchor_to_page(saved_page, 1);
+                    s_focus_zone = saved_zone;
+                }
+            }
+
+            if (g_ui_state.visible) {
+                if (src != S5_OK) {
+                    s5_ui_toast("顺序保存失败：无 SD 卡", 1500u);
+                } else if (need_reconcile && rrc > 0) {
+                    s5_ui_toast("顺序已保存并重载共享钩子", 1600u);
+                } else if (need_reconcile && rrc < 0) {
+                    s5_ui_toast("顺序已保存，共享钩子重启生效", 1800u);
+                } else {
+                    s5_ui_toast("插件顺序已保存", 1200u);
+                }
+                ui_commit_now(1);
+            }
+        }
+    }
+
+    s5_trylock_release(&s_plg_op_busy);
 }
 
 static void ui_sys_on_save_cfg(void *ctx) {
@@ -2146,30 +2511,37 @@ void s5_ui_refresh_system_pages(void) {
 
     if (s_sys_l2_plgs >= 0 && (uint32_t)s_sys_l2_plgs < s_page_cap && s_pages[s_sys_l2_plgs].used) {
         ui_clear_page_items_sys(s_sys_l2_plgs);
-        if (g_plugin_ledger.listed_count == 0u) {
+        uint32_t cat_cnt = s5_plugin_catalog_count();
+        if (cat_cnt == 0u) {
             static const S5UiItemSpec no_plg = {
                 .plugin_fourcc = S5_UI_FOURCC_SYS,
                 .item_id       = 0xF100u,
                 .kind          = S5_UI_INFO,
-                .label         = "当前无已启用插件",
+                .label         = "当前无可用插件",
                 .format_val    = ui_sys_fmt_no_plg,
             };
             (void)s5_ui_register_item(s_sys_l2_plgs, &no_plg);
         } else {
-            for (uint32_t i = 0u; i < g_plugin_ledger.listed_count && i < S5_PLUGIN_MAX_COUNT; ++i) {
-                S5PluginRecord *rec = &g_plugin_ledger.records[i];
+            for (uint32_t i = 0u; i < cat_cnt && i < S5_PLUGIN_CATALOG_MAX; ++i) {
+                S5PluginCatalogEntry ent;
+                if (s5_plugin_catalog_get(i, &ent) != S5_OK)
+                    continue;
+                ui_strcpy_lim(s_plg_row_labels[i], ent.name, sizeof(s_plg_row_labels[i]));
+                int is_ok = (ent.ledger_slot >= 0 && (uint32_t)ent.ledger_slot < S5_PLUGIN_MAX_COUNT)
+                    ? (g_plugin_ledger.records[ent.ledger_slot].status == S5_PLG_OK)
+                    : (ent.enabled != 0u);
                 S5UiItemSpec plg_row;
                 uint8_t *rp = (uint8_t *)&plg_row;
                 for (uint32_t k = 0u; k < sizeof(plg_row); ++k) rp[k] = 0u;
                 plg_row.plugin_fourcc = S5_UI_FOURCC_SYS;
-                plg_row.item_id       = (uint16_t)(0xF100u + i);
+                plg_row.item_id       = (uint16_t)(0xF101u + i);
                 plg_row.kind          = S5_UI_ACTION;
-                plg_row.flags         = (rec->status == S5_PLG_OK) ? S5_UI_FLAG_HIGHLIGHT_ON : S5_UI_FLAG_NONE;
-                plg_row.label         = rec->name;
-                plg_row.ctx           = (void *)rec;
+                plg_row.flags         = is_ok ? S5_UI_FLAG_HIGHLIGHT_ON : S5_UI_FLAG_NONE;
+                plg_row.label         = s_plg_row_labels[i];
+                plg_row.ctx           = (void *)(uintptr_t)i;
                 plg_row.get_val       = ui_sys_get_plg_ok;
                 plg_row.format_val    = ui_sys_fmt_plg_status;
-                plg_row.on_action     = ui_sys_on_plg_detail;
+                plg_row.on_action     = ui_sys_on_plg_toggle;
                 (void)s5_ui_register_item(s_sys_l2_plgs, &plg_row);
             }
         }
@@ -2225,19 +2597,24 @@ void s5_ui_refresh_system_pages(void) {
     }
 
     s_loading_owner = prev_owner;
-    ui_clamp_nav_top();
+    if (g_ui_state.nav_depth >= 1u && s_nav[0].page >= 0 &&
+        (uint32_t)s_nav[0].page < s_page_cap && s_pages[s_nav[0].page].used) {
+        ui_reanchor_to_page(s_nav[0].page, 1);
+    } else {
+        ui_clamp_nav_top();
+    }
 }
 
 void s5_ui_finalize_boot(void) {
     s5_ui_set_loading_owner(-1);
 
     /* Built-in Left-Rail L1 Tab: "全局设置"
-     *   - L2 Tab 1: "插件列表" (lists every enabled/listed plugin in LIST.TXT; SET pops detail dialog)
-     *   - L2 Tab 2: "配置管理" (save config / reset defaults / plugin count summary)
+     *   - L2 Tab 1: "插件管理" (auto-scans MODS\*.s5p; SET one-click toggle; DIAL reorder; DISP details)
+     *   - L2 Tab 2: "配置管理" (save config / reset defaults / plugin & arena summary)
      * Each plugin independently decides whether to create L1-only tabs, L1+L2 tabs, or no UI at all. */
     S5UiHandle l1_global = s5_ui_add_l1_tab("全局设置", S5_UI_FOURCC_SYS);
     if (l1_global >= 0) {
-        s_sys_l2_plgs = s5_ui_add_l2_tab(l1_global, "插件列表");
+        s_sys_l2_plgs = s5_ui_add_l2_tab(l1_global, "插件管理");
 
         S5UiHandle l2_cfg = s5_ui_add_l2_tab(l1_global, "配置管理");
         if (l2_cfg >= 0) {
@@ -2399,6 +2776,7 @@ static void ui_hook_heartbeat(void) {
     }
     if (!polled_net)
         (void)s5_net_poll(); /* Strict 0-overhead early exit when disabled; ~100 Hz net/BT pump */
+    s5_ui_process_pending_ops();
     (void)s5_sched_tick(hw);
     if (s_next_ui_heartbeat)
         s_next_ui_heartbeat();
@@ -2819,6 +3197,15 @@ void s5_ui_init(void) {
     s_dialog_cb = 0;
     s_sys_l2_plgs = S5_UI_INVALID_HANDLE;
     s_sys_l2_keymap = S5_UI_INVALID_HANDLE;
+    s5_trylock_init(&s_plg_op_busy);
+    s_plg_op_kind = UI_PLG_OP_NONE;
+    s_plg_op_name[0] = '\0';
+    s_plg_scan_pending = 0u;
+    s_plg_reorder_dirty = 0u;
+    s_plg_shared_dirty = 0u;
+    s_plg_reorder_ms = 0u;
+    s_plg_mgr_entered = 0u;
+    s_plg_toast_buf[0] = '\0';
     s_inj_head = 0u;
     s_inj_tail = 0u;
     s_focus_zone = S5_UI_FOCUS_LIST;
@@ -2872,10 +3259,23 @@ void s5_ui_install_hooks(void) {
 #endif
 }
 
+void s5_ui_flush_pre_poweroff(void) {
+    if (s_plg_reorder_dirty) {
+        s_plg_reorder_dirty = 0u;
+        s_plg_shared_dirty  = 0u;
+        (void)s5_plugin_list_save();
+    }
+}
+
 void s5_ui_shutdown(void) {
 #ifndef S5_HOST_TEST
     s5_ui_render_shutdown();
 #endif
+    s_plg_op_kind       = UI_PLG_OP_NONE;
+    s_plg_scan_pending  = 0u;
+    s_plg_reorder_dirty = 0u;
+    s_plg_shared_dirty  = 0u;
+    s_plg_mgr_entered   = 0u;
     g_ui_state.visible = 0u;
     g_ui_state.dialog_open = 0u;
     s_dialog.active = 0u;
@@ -2888,6 +3288,11 @@ void s5_ui_shutdown(void) {
 void s5_ui_shutdown_poweroff(void) {
     /* dram_sleep fast RAM-only path: skip yield_ms(2) & s5_heap_free() (Core frees the
      * entire heap slab in s5_heap_shutdown_poweroff() immediately afterwards). */
+    s_plg_op_kind       = UI_PLG_OP_NONE;
+    s_plg_scan_pending  = 0u;
+    s_plg_reorder_dirty = 0u;
+    s_plg_shared_dirty  = 0u;
+    s_plg_mgr_entered   = 0u;
     g_ui_state.visible = 0u;
     g_ui_state.dialog_open = 0u;
     s_dialog.active = 0u;

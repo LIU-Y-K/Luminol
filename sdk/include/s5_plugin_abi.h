@@ -50,6 +50,9 @@
 #define S5_PLG_ERR_INIT           6u
 #define S5_PLG_UNLOADED           7u
 #define S5_PLG_QUIESCING          8u
+#define S5_PLG_NEEDS_REBOOT       9u
+
+#define S5_PLUGIN_CATALOG_MAX     32u
 
 /* Streaming File I/O flags & seek origins (compatible with Panasonic FS whence 1/2/4) */
 #ifndef S5_FOPEN_READ
@@ -91,8 +94,9 @@ typedef struct S5PluginCtx {
     int         (*unregister_service)(uint32_t fourcc);
 } S5PluginCtx;
 
-#define S5_PLG_FLAG_NONE        0u
-#define S5_PLG_FLAG_ALLOW_NEON  (1u << 0) /* Legacy/informational: VFPv4-D32 + NEONv2 (softfp) is enabled by default for all plugins */
+#define S5_PLG_FLAG_NONE          0u
+#define S5_PLG_FLAG_ALLOW_NEON    (1u << 0) /* Legacy/informational: VFPv4-D32 + NEONv2 (softfp) is enabled by default for all plugins */
+#define S5_PLG_FLAG_NO_HOT_TOGGLE (1u << 1) /* Plugin cannot be hot-toggled; LIST.TXT updated for next reboot */
 
 typedef struct S5PluginDesc {
     uint32_t    magic;          /* S5_PLUGIN_DESC_MAGIC ("S5D3") */
@@ -393,6 +397,14 @@ typedef struct {
     S5PluginRecord records[S5_PLUGIN_MAX_COUNT];
 } S5PluginLedger;
 
+typedef struct {
+    char    name[S5_PLUGIN_NAME_MAX]; /* Canonical 8.3 filename e.g. "lut17.s5p" */
+    uint8_t enabled;                  /* 1 = enabled in LIST.TXT, 0 = disabled (# or SD scan) */
+    uint8_t in_list_txt;              /* 1 = listed in LIST.TXT (active or # commented), 0 = SD scan only */
+    int8_t  ledger_slot;              /* 0..S5_PLUGIN_MAX_COUNT-1 if present in g_plugin_ledger, else -1 */
+    uint8_t flags;                    /* Cached S5_PLG_FLAG_* */
+} S5PluginCatalogEntry;
+
 extern S5PluginLedger g_plugin_ledger;
 
 void     s5_plugin_mgr_init(void);
@@ -400,12 +412,27 @@ int      s5_plugin_mgr_load_list(void);
 void     s5_plugin_notify_config_ready(void);
 int      s5_plugin_hot_load(const char *name, const uint8_t *s5p_buf, uint32_t s5p_len,
                             uint32_t *out_slot, uint32_t *out_load_base, int32_t *out_init_rc);
+int      s5_plugin_load_from_sd(const char *name);
 int      s5_plugin_unload(const char *name);
+int      s5_plugin_set_enabled(const char *name, int enable);
+uint32_t s5_plugin_catalog_count(void);
+int      s5_plugin_catalog_get(uint32_t idx, S5PluginCatalogEntry *out_entry);
+int      s5_plugin_catalog_find(const char *name);
+uint32_t s5_plugin_get_order_rank(int32_t ledger_slot);
+int      s5_plugin_catalog_scan_sd(void);
+int      s5_plugin_list_save(void);
+int      s5_plugin_catalog_move(uint32_t idx, int delta, int *out_shared_hook);
+int      s5_plugin_reconcile_shared_hooks(void);
 void     s5_plugin_deinit_all(s5_deinit_reason_t reason);
 int32_t     s5_plugin_find_owner_by_pc(uintptr_t pc);
 const char *s5_plugin_find_name_by_pc(uintptr_t pc);
 uint32_t s5_plugin_arena_free_bytes(void);
 void     s5_plugin_trace_push(char tag);
 void     s5_plugin_trace_clear(void);
+
+#ifdef S5_HOST_TEST
+typedef const S5PluginDesc *(*s5_host_plugin_resolver_fn)(const char *name, uint32_t load_base);
+void     s5_plugin_host_set_resolver(s5_host_plugin_resolver_fn fn);
+#endif
 
 #endif /* S5_PLUGIN_ABI_H */

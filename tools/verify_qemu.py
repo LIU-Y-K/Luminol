@@ -1607,13 +1607,13 @@ def main() -> None:
             assert_inside_lcd_960x640("default_vpatch")
             canvas.save_png(out_png_dir / "vpatch_ui.png", crop=(960, 640))
 
-            # Navigate L1 -> "全局设置" -> L2 "插件列表" -> SET on row 0 (lut17.s5p) opens Plugin Detail Modal Dialog!
+            # Navigate L1 -> "全局设置" -> L2 "插件管理" -> DISP on row 0 (lut17.s5p) opens Plugin Detail Modal Dialog!
             def_gate(0x01); def_gate(0x08); def_gate(0x02); def_gate(0x02)
             run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert canvas.snapshot_vg_state() == vg_def_pre
             assert_inside_lcd_960x640("default_global")
 
-            def_gate(0x10)
+            def_gate(0x40)  # DISP -> Plugin Detail Modal Dialog
             assert read_ui_state(g, ui_state_addr)["dialog_open"] == 1
             run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert canvas.snapshot_vg_state() == vg_def_pre
@@ -1699,20 +1699,19 @@ def main() -> None:
             assert led11d["failed_count"] == 1 and kv11d["pruned_mods"] == 0
             assert b"lut17" in sd_11["A:\\S5_UD_A.BIN"]
 
-        # 11E: Strategy A Prune -> remove lut17.s5p from LIST.TXT -> ENTIRE lut17 namespace purged from RAM & BOTH A/B slots!
-        sd_11["A:\\MODS\\LIST.TXT"] = b"v_patch.s5p\n"
+        # 11E: Disabled-Plugin KV Retention -> disable lut17.s5p in LIST.TXT -> lut17 namespace RETAINED persistently in RAM & SD!
+        sd_11["A:\\MODS\\LIST.TXT"] = b"# lut17.s5p\nv_patch.s5p\n"
         with QemuBox(args.qemu, "3G", QEMU_LOADS, td_path / "t11e") as qb:
             g, h, _, _ = init_box(qb, sd_11)
             g.wmem(0x0A003000, struct.pack("<II", 3, 1))
             run_thumb(g, 0x064759C6, 0x0A002FF0, {0x064759CA}, h, r0=0x0A003000)
             kv11e = read_kv_state(g, kv_state_addr)
-            assert kv11e["pruned_mods"] == 1 and kv11e["pruned_entries"] >= 1, f"11E prune failed: {kv11e}"
-            assert b"lut17" not in sd_11["A:\\S5_UD_A.BIN"], "11E stale lut17 leaked in Slot A!"
-            assert b"lut17" not in sd_11["A:\\S5_UD_B.BIN"], "11E stale lut17 leaked in Slot B!"
+            assert kv11e["pruned_mods"] == 0, f"11E unexpectedly pruned disabled plugin KV: {kv11e}"
+            assert b"lut17" in sd_11["A:\\S5_UD_A.BIN"] or b"lut17" in sd_11["A:\\S5_UD_B.BIN"], "11E disabled lut17 KV lost!"
 
         print(
             "[PASS] QEMU Test 11 (KV User Data Service + lut17/v_patch): "
-            "A/B sync save/restore, 1-bit Slot-B fallback, Strategy-A dual-slot prune & listed-corrupt retention!"
+            "A/B sync save/restore, 1-bit Slot-B fallback, disabled-plugin KV retention & listed-corrupt retention!"
         )
 
         # Test 12: Sleep/Wake EGL Context Teardown + Non-Sleep Multi-Context / Wrong-API Guard + Stale-Handle Zero-Tolerance + VG Error Capture -> A:\S5_UI.LOG!

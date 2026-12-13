@@ -732,6 +732,35 @@ uint32_t s5_hook_remove_owner(int32_t owner_slot) {
     return removed;
 }
 
+int s5_hook_has_shared_site(int32_t slot_a, int32_t slot_b) {
+    if (slot_a < 0 || slot_b < 0 || slot_a == slot_b)
+        return 0;
+    hook_lock_acquire();
+    int shared = 0;
+    for (uint32_t i = 0u; i < S5_HOOK_MAX_SITES; ++i) {
+        if (!s_sites[i].in_use) continue;
+        int seen_a = 0;
+        int seen_b = 0;
+        int16_t cur = s_sites[i].head_node;
+        uint32_t guard = 0u;
+        while (cur >= 0 && (uint32_t)cur < S5_HOOK_MAX_NODES && guard < S5_HOOK_MAX_NODES) {
+            const S5HookNode *n = &s_nodes[cur];
+            if (!n->in_use) break;
+            if ((int32_t)n->owner_slot == slot_a) seen_a = 1;
+            else if ((int32_t)n->owner_slot == slot_b) seen_b = 1;
+            if (seen_a && seen_b) {
+                shared = 1;
+                break;
+            }
+            cur = n->next_node;
+            guard++;
+        }
+        if (shared) break;
+    }
+    hook_lock_release();
+    return shared;
+}
+
 #ifdef S5_HOST_TEST
 int s5_hook_test_thumb16_safe(uint16_t hw) { return thumb16_is_reloc_safe(hw); }
 int s5_hook_test_thumb32_safe(uint16_t hw1, uint16_t hw2) { return thumb32_is_reloc_safe(hw1, hw2); }

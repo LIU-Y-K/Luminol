@@ -533,6 +533,19 @@ def main() -> None:
         "-lm", "-o", str(hdrgm_exe),
     ], check=True)
     subprocess.run([str(hdrgm_exe)], check=True)
+    plgmgr_srcs = [
+        *host_test_srcs[:-1],
+        str(DEVKIT_ROOT / "sdk" / "src" / "s5_plugin_mgr.c"),
+        str(DEVKIT_ROOT / "tests" / "test_plugin_mgr.c"),
+    ]
+    plgmgr_exe = build_dir / _exe("test_plugin_mgr")
+    subprocess.run([
+        "gcc", "-Wall", "-Wextra", "-Werror", "-O2", "-DS5_HOST_TEST",
+        *host_includes,
+        *plgmgr_srcs,
+        "-o", str(plgmgr_exe),
+    ], check=True)
+    subprocess.run([str(plgmgr_exe)], check=True)
     if args.sanitize_host:
         print("\n--- [Gate 2+] Tier 1 Host-Native Unit Tests (ASan + UBSan) ---")
         host_san_exe = build_dir / _exe("host_mock_test_san")
@@ -544,6 +557,15 @@ def main() -> None:
             "-o", str(host_san_exe),
         ], check=True)
         subprocess.run([str(host_san_exe)], check=True)
+        plgmgr_san_exe = build_dir / _exe("test_plugin_mgr_san")
+        subprocess.run([
+            "gcc", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-fno-omit-frame-pointer",
+            "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-DS5_HOST_TEST",
+            *host_includes,
+            *plgmgr_srcs,
+            "-o", str(plgmgr_san_exe),
+        ], check=True)
+        subprocess.run([str(plgmgr_san_exe)], check=True)
         hdrgm_san_exe = build_dir / _exe("test_hdrgm_san")
         subprocess.run([
             "gcc", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-fno-omit-frame-pointer",
