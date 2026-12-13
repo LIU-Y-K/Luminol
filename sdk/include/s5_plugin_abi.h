@@ -412,13 +412,15 @@ int      s5_plugin_hot_load(const char *name, const uint8_t *s5p_buf, uint32_t s
                             uint32_t *out_slot, uint32_t *out_load_base, int32_t *out_init_rc);
 int      s5_plugin_unload(const char *name);
 uint32_t s5_plugin_catalog_count(void);
+uint32_t s5_plugin_catalog_snapshot(S5PluginCatalogEntry *out_buf, uint32_t max_entries);
 int      s5_plugin_catalog_get(uint32_t idx, S5PluginCatalogEntry *out_entry);
 int      s5_plugin_catalog_find(const char *name);
 int      s5_plugin_catalog_scan_sd(void);
 int      s5_plugin_catalog_set_enabled(const char *name, int enable);
-int      s5_plugin_catalog_move(uint32_t idx, int delta);
+int      s5_plugin_catalog_move(const char *name, int delta);
 int      s5_plugin_catalog_needs_reboot(void);
 int      s5_plugin_list_save(void);
+void     s5_plugin_list_wait_idle(void);
 void     s5_plugin_deinit_all(s5_deinit_reason_t reason);
 int32_t     s5_plugin_find_owner_by_pc(uintptr_t pc);
 const char *s5_plugin_find_name_by_pc(uintptr_t pc);

@@ -24,7 +24,7 @@
 #include "s5_sched_abi.h"
 
 /* ========================= Virtual SD & Firmware Stubs ========================= */
-#define VSD_MAX_FILES 24u
+#define VSD_MAX_FILES 48u
 #define VSD_FILE_CAP  32768u
 
 typedef struct {
@@ -39,11 +39,13 @@ static uint32_t v_fd_pos[VSD_MAX_FILES];
 static int      v_sd_present = 1;
 static uint32_t v_tick_ms = 100u;
 static uint32_t v_reboot_calls = 0u;
+static int      v_drive_a_present = 1;
 
 static void vsd_reset(void) {
     memset(v_files, 0, sizeof(v_files));
     memset(v_fd_pos, 0, sizeof(v_fd_pos));
     v_sd_present = 1;
+    v_drive_a_present = 1;
     v_reboot_calls = 0u;
 }
 
@@ -89,6 +91,7 @@ uint32_t s5_fw_fs_parse_path(const char *p, uint32_t *d, const char **r, uint16_
 uint32_t s5_fw_fs_open(uint32_t d, uint32_t *fd, const char *r, uint32_t m) {
     (void)d;
     if (!v_sd_present) return 0xA406u;
+    if (!v_drive_a_present && r && (r[0] == 'A' || r[0] == 'a')) return 0xA406u;
     int idx = vsd_find(r);
     if (m == S5_FS_MODE_READ) {
         if (idx < 0) return 0xA406u;
@@ -174,6 +177,7 @@ uint32_t s5_fw_fs_find_first(uint32_t drv, void *spec_20b, uint32_t *out_handle,
     HostFindSpec *sp = (HostFindSpec *)spec_20b;
     *out_handle = 0x55AA0001u; *out_extra = 0u; *out_count = 0u;
     if (!v_sd_present) return 0xA406u;
+    if (!v_drive_a_present && (sp->pattern[0] == 'A' || sp->pattern[0] == 'a')) return 0xA406u;
     size_t plen = strlen(sp->pattern);
     size_t pfx_len = plen - 3u;
     typedef int (*fw_cb_fn)(const uint8_t *raw128, const uintptr_t *info);
@@ -260,6 +264,10 @@ int      s5_ui_render_check_truncated(uint8_t f, int hl2, int sc, const char *l,
 }
 
 static void mock_cold_reboot(void) {
+    /* Verify reboot runs strictly at safepoint (s_ui_cb_depth == 0) and exercises real pre-poweroff + UI shutdown! */
+    assert(s5_ui_is_cb_active() == 0);
+    s5_ui_flush_pre_poweroff();
+    s5_ui_shutdown();
     v_reboot_calls++;
 }
 
@@ -555,16 +563,30 @@ int main(void) {
     s5_ui_get_nav_view(&cur, 0, 0, 0);
     assert(cur == 0u);
 
-    /* ---- Test 6: "立即重启相机" Confirmation Dialog Flushes Pending LIST.TXT & Calls hw_cold_reboot ---- */
+    /* ---- Test 6: Deferred Cold Reboot + No-SD Cancel + Reinsert Retry + Real Shutdown ---- */
     /* Wrap UP from row 0 -> row 6 ("立即重启相机") */
     assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1);
     s5_ui_get_nav_view(&cur, 0, 0, 0);
     assert(cur == 6u);
+
+    /* 6A. Simulate SD removed when user confirms reboot -> MUST cancel reboot & keep retry flag! */
+    v_sd_present = 0;
     assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1); /* Opens reboot confirmation dialog */
     assert(s5_ui_is_dialog_open() == 1);
     assert(s5_ui_get_active_dialog()->focus_btn == 0u); /* Default focus is "取消" for safety */
     assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1);     /* Move focus to "立即重启" */
-    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);       /* Confirm reboot! */
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);       /* Defers reboot to safepoint (NOT inside cb!) */
+    assert(v_reboot_calls == 0u);                       /* Must NOT execute synchronously inside dialog cb! */
+    s5_ui_on_poll_tick(20u);                            /* Safepoint sees SD missing -> cancels reboot! */
+    assert(v_reboot_calls == 0u);
+
+    /* 6B. Reinsert SD and confirm reboot -> safepoint retries save, persists LIST.TXT, calls hw_cold_reboot! */
+    v_sd_present = 1;
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);
+    assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1);
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);
+    assert(v_reboot_calls == 0u);
+    s5_ui_on_poll_tick(20u);
     assert(v_reboot_calls == 1u);
 
     /* Verify pre-reboot flush persisted exact new order: mod_d -> mod_a -> # mod_b -> # mod_c -> # mod_m -> # mod_z */
@@ -574,11 +596,9 @@ int main(void) {
     pb = strstr(saved_list, "\n# mod_b.s5p\n");
     pz = strstr(saved_list, "\n# mod_z.s5p\n");
     assert(pd && pa && pb && pz && pd < pa && pa < pb && pb < pz);
-    s5_ui_close(1);
 
     /* ---- Test 7: Simulated Reboot Loads Saved LIST.TXT in Exact New Order + Preserves Disabled KV ---- */
     s5_plugin_deinit_all(S5_DEINIT_UNLOAD);
-    s5_ui_shutdown();
     s5_kv_shutdown();
     s5_heap_shutdown();
 
@@ -623,6 +643,104 @@ int main(void) {
     assert(saved_list && strstr(saved_list, "\nmod_z.s5p\n") != NULL);
     assert(strstr(saved_list, "\n# mod_a.s5p\n") != NULL);
 
+    /* ---- Test 9: 32 Disabled Comments Before Active Plugins + 24-Plugin Enable Cap ---- */
+    vsd_reset();
+    put_valid_s5p("A:\\MODS\\act1.s5p");
+    put_valid_s5p("A:\\MODS\\act2.s5p");
+    {
+        char big_list[1024];
+        size_t lp = 0u;
+        for (int i = 0; i < 32; ++i)
+            lp += (size_t)snprintf(big_list + lp, sizeof(big_list) - lp, "# dis%02d.s5p\n", i);
+        /* Case-insensitive duplicates + active plugins after 32 disabled lines! */
+        lp += (size_t)snprintf(big_list + lp, sizeof(big_list) - lp,
+                               "act1.s5p\nACT1.S5P\nact2.s5p\n");
+        vsd_put("A:\\MODS\\LIST.TXT", big_list, (uint32_t)lp);
+    }
+    boot_core_subsystems();
+    assert(s5_plugin_mgr_load_list() == 2);
+    assert(s5_plugin_catalog_count() == S5_PLUGIN_CATALOG_MAX);
+    /* Active plugins MUST NOT be dropped by 32 prior disabled comments! */
+    assert(s5_plugin_catalog_find("act1.s5p") == 0);
+    assert(s5_plugin_catalog_find("act2.s5p") == 1);
+    assert(s5_plugin_list_save() == S5_OK);
+    saved_list = vsd_get_str("A:\\MODS\\LIST.TXT");
+    assert(strstr(saved_list, "\nact1.s5p\n") != NULL && strstr(saved_list, "\nact2.s5p\n") != NULL);
+
+    /* Enable 22 more plugins to reach 24 cap, then 25th MUST return S5_ERR_BUSY! */
+    for (int i = 0; i < 22; ++i) {
+        char nm[16];
+        snprintf(nm, sizeof(nm), "dis%02d.s5p", i);
+        assert(s5_plugin_catalog_set_enabled(nm, 1) >= 0);
+    }
+    assert(s5_plugin_catalog_set_enabled("dis22.s5p", 1) == S5_ERR_BUSY);
+
+    /* ---- Test 10: Boot-Failed Plugin (ERR_CRC) Status + 0/1-Plugin Boundaries ---- */
+    vsd_reset();
+    {
+        uint8_t bad[sizeof(S5PluginHeader) + 32u];
+        memset(bad, 0, sizeof(bad));
+        S5PluginHeader bh;
+        memset(&bh, 0, sizeof(bh));
+        bh.magic = S5_PLUGIN_HDR_MAGIC; bh.abi_major = S5_PLUGIN_ABI_MAJOR;
+        bh.entry_off = 1u; bh.payload_size = 32u; bh.bss_size = 32u; bh.crc32 = 0xDEADBEEFu;
+        memcpy(bad, &bh, sizeof(bh));
+        vsd_put("A:\\MODS\\bad1.s5p", bad, (uint32_t)sizeof(bad));
+        vsd_put("A:\\MODS\\LIST.TXT", "bad1.s5p\n", 9u);
+    }
+    boot_core_subsystems();
+    assert(s5_plugin_mgr_load_list() == 0);
+    assert(g_plugin_ledger.failed_count == 1u);
+    assert(s5_plugin_catalog_move("bad1.s5p", -1) == S5_ERR_INVAL);
+    assert(s5_plugin_catalog_move("bad1.s5p", +1) == S5_ERR_INVAL);
+    s5_ui_finalize_boot();
+    s5_ui_open(S5_UI_PAGE_ROOT);
+    s5_ui_get_rail_view(&rv);
+    /* Only 全局设置 exists -> 插件管理 row 0 is bad1.s5p showing "失败:CRC错" */
+    vcnt = s5_ui_collect_visible_items(s5_ui_get_current_page(), vis, 16u);
+    assert(vcnt == 1u);
+    s5_ui_format_item_value(vis[0], val_buf, sizeof(val_buf), &is_act);
+    assert(strcmp(val_buf, "失败:CRC错") == 0 && is_act == 0);
+    /* Toggling failed plugin OFF switches its status cleanly to "已关闭" */
+    assert(s5_plugin_catalog_set_enabled("bad1.s5p", 0) == 0);
+    s5_ui_refresh_system_pages();
+    vcnt = s5_ui_collect_visible_items(s5_ui_get_current_page(), vis, 16u);
+    assert(vcnt == 2u); /* bad1.s5p + 立即重启相机 */
+    s5_ui_format_item_value(vis[0], val_buf, sizeof(val_buf), &is_act);
+    assert(strcmp(val_buf, "已关闭") == 0 && is_act == 0);
+    s5_ui_close(0);
+
+    /* ---- Test 11: Drive B:\ Dual-Slot Fallback + 0-Plugin Empty Page + Rollback Hidden Slot-0 Reanchor ---- */
+    vsd_reset();
+    v_drive_a_present = 0;
+    put_valid_s5p("B:\\MODS\\mod_b.s5p");
+    boot_core_subsystems();
+    assert(s5_plugin_mgr_load_list() == 0);
+    s5_ui_finalize_boot();
+    /* Initially 0 plugins -> 插件管理 shows 1 info item ("当前无可用插件") */
+    s5_ui_open(S5_UI_PAGE_ROOT);
+    assert(s5_ui_collect_visible_items(s5_ui_get_current_page(), vis, 16u) == 1u);
+    /* Auto-scan falls back from absent A:\MODS to B:\MODS and discovers mod_b.s5p! */
+    assert(s5_plugin_catalog_scan_sd() == 1);
+    assert(g_plugin_ledger.list_drive == 1u);
+    assert(s5_plugin_catalog_set_enabled("mod_b.s5p", 1) == 0);
+    assert(s5_plugin_list_save() == S5_OK);
+    saved_list = vsd_get_str("B:\\MODS\\LIST.TXT");
+    assert(saved_list && strstr(saved_list, "\nmod_b.s5p\n") != NULL);
+
+    /* Verify P1-5: rolling back last item on S5_UI_PAGE_ROOT re-anchors off hidden slot 0! */
+    s5_ui_set_loading_owner(5);
+    static const S5UiItemSpec root_it = {
+        .plugin_fourcc = 0x524F4F54u, .item_id = 99u, .kind = S5_UI_INFO, .label = "RootOnly",
+    };
+    assert(s5_ui_register_item(S5_UI_PAGE_ROOT, &root_it) >= 0);
+    s5_ui_set_loading_owner(-1);
+    s5_ui_open(S5_UI_PAGE_ROOT);
+    assert(s5_ui_get_current_page() == S5_UI_PAGE_ROOT);
+    s5_ui_rollback_owner(5);
+    assert(s5_ui_get_current_page() != S5_UI_PAGE_ROOT); /* Re-anchored cleanly to 全局设置! */
+    s5_ui_close(0);
+
     /* Clean shutdown */
     s5_plugin_deinit_all(S5_DEINIT_UNLOAD);
     s5_hook_remove_all();
@@ -630,6 +748,6 @@ int main(void) {
     s5_kv_shutdown();
     s5_heap_shutdown();
 
-    printf("[PASS] Tier 1 Plugin Manager E2E: LIST.TXT + Canonical Sort (Enabled Load-Order First, Disabled A->Z) + KV Retention + Auto-Scan + One-Click Toggle/Reorder + Cold Reboot\n");
+    printf("[PASS] Tier 1 Plugin Manager E2E: LIST.TXT + Canonical Sort + KV Retention + Auto-Scan + Toggle/Reorder + Deferred Reboot + 24/32 Caps + Drive-B Fallback + Hidden-Root Reanchor\n");
     return 0;
 }

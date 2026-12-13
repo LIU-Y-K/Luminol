@@ -566,7 +566,7 @@ static void test_ui_framework(void) {
     assert(s5_ui_register_item(S5_UI_PAGE_ROOT, &it_p2) >= 0);
     assert(s5_ui_register_item(S5_UI_PAGE_ROOT, &it_p3) >= 0);
 
-    s5_ui_finalize_boot(); /* Slot 0 has 8 items; built-in "全局设置" is its own L1 tab with L2 "插件列表"+"配置管理" */
+    s5_ui_finalize_boot(); /* Slot 0 has 8 items; built-in "全局设置" is its own L1 tab with L2 "插件管理"+"配置管理" */
     assert(s5_ui_collect_visible_items(S5_UI_PAGE_ROOT, 0, S5_UI_MAX_ITEMS) == 8u);
 
     /* 2. Dynamic is_visible() hiding & runtime unregister */
@@ -1337,13 +1337,25 @@ int s5_plugin_catalog_find(const char *name) {
     return -1;
 }
 
+uint32_t s5_plugin_catalog_snapshot(S5PluginCatalogEntry *out_buf, uint32_t max_entries) {
+    uint32_t cnt = g_plugin_ledger.listed_count;
+    if (cnt > max_entries) cnt = max_entries;
+    for (uint32_t i = 0u; i < cnt; ++i)
+        (void)s5_plugin_catalog_get(i, &out_buf[i]);
+    return cnt;
+}
+
 int s5_plugin_catalog_scan_sd(void) { return 0; }
 int s5_plugin_list_save(void) { return S5_OK; }
+void s5_plugin_list_wait_idle(void) {}
 int s5_plugin_catalog_set_enabled(const char *name, int enable) {
     (void)enable;
     return s5_plugin_catalog_find(name);
 }
-int s5_plugin_catalog_move(uint32_t idx, int delta) {
+int s5_plugin_catalog_move(const char *name, int delta) {
+    int ci = s5_plugin_catalog_find(name);
+    if (ci < 0) return S5_ERR_INVAL;
+    uint32_t idx = (uint32_t)ci;
     if ((delta < 0 && idx == 0u) || (delta > 0 && idx + 1u >= g_plugin_ledger.listed_count))
         return S5_ERR_INVAL;
     return (int)((delta < 0) ? (idx - 1u) : (idx + 1u));

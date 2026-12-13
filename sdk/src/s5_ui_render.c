@@ -1712,8 +1712,9 @@ static void ui_render_panel(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t 
     for (uint32_t r = 0u; r < rows_to_draw; ++r) {
         uint32_t idx = scroll_top + r;
         S5UiHandle item_id = s_render_vis_ids[idx];
-        const S5UiItemSpec *sp = s5_ui_get_item_spec(item_id);
-        if (!sp) continue;
+        S5UiItemSpec sp_copy;
+        if (!s5_ui_get_item_spec_copy(item_id, &sp_copy) || !sp_copy.label) continue;
+        const S5UiItemSpec *sp = &sp_copy;
 
         int32_t ry = ry0 + (int32_t)r * rstep;
         int32_t rbar_h = rh / 2;
@@ -1944,7 +1945,7 @@ void s5_ui_render_overlay(uint32_t dpy, uint32_t surf) {
     s_render_busy = 1u;
 #endif
     s5_dmb_sy();
-    if (s_render_closed)
+    if (s_render_closed || s5_ui_is_mutating())
         goto out_unlock;
 
     uint32_t cur_api  = s5_fw_egl_query_api();
