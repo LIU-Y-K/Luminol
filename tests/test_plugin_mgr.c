@@ -39,6 +39,8 @@ static uint32_t v_fd_pos[VSD_MAX_FILES];
 static int      v_sd_present = 1;
 static uint32_t v_tick_ms = 100u;
 static int      v_drive_a_present = 1;
+volatile uint8_t  s5_var_osd_lang_id_mock = 6u;
+volatile uint32_t s5_var_osd_ready_flag_mock = 1u;
 
 static void vsd_reset(void) {
     memset(v_files, 0, sizeof(v_files));
@@ -434,17 +436,23 @@ int main(void) {
     S5UiRailView rv;
     s5_ui_get_rail_view(&rv);
     assert(rv.l1_count == 3u);
-    assert(strcmp(s5_ui_get_page_title(rv.l1_ids[0]), "TabZ") == 0);
-    assert(strcmp(s5_ui_get_page_title(rv.l1_ids[1]), "TabA") == 0);
-    assert(strcmp(s5_ui_get_page_title(rv.l1_ids[2]), "全局设置") == 0);
+    char tb0[32], tb1[32], tb2[32];
+    s5_ui_get_page_title_buf(rv.l1_ids[0], tb0, sizeof(tb0));
+    s5_ui_get_page_title_buf(rv.l1_ids[1], tb1, sizeof(tb1));
+    s5_ui_get_page_title_buf(rv.l1_ids[2], tb2, sizeof(tb2));
+    assert(strcmp(tb0, "TabZ") == 0);
+    assert(strcmp(tb1, "TabA") == 0);
+    assert(strcmp(tb2, "全局设置") == 0);
 
     /* Navigate to L1 -> 全局设置 -> L2 插件管理 -> LIST */
     assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);
     assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);
     assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);
     s5_ui_get_rail_view(&rv);
-    assert(strcmp(s5_ui_get_page_title(rv.active_l1), "全局设置") == 0);
-    assert(strcmp(s5_ui_get_page_title(rv.active_l2), "插件管理") == 0);
+    s5_ui_get_page_title_buf(rv.active_l1, tb0, sizeof(tb0));
+    s5_ui_get_page_title_buf(rv.active_l2, tb1, sizeof(tb1));
+    assert(strcmp(tb0, "全局设置") == 0);
+    assert(strcmp(tb1, "插件管理") == 0);
 
     /* Safepoint auto-scans A:\MODS\*.s5p -> adds mod_c & mod_d in alphabetical disabled tail */
     s5_ui_on_poll_tick(20u);

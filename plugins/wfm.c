@@ -133,25 +133,26 @@ static uint32_t         s_last_vsize   = 0u;
 static uint32_t         s_apply_hits   = 0u;
 
 static const char *const WFM_MODE_LABELS[WFM_MODE_COUNT] = {
-    "关闭", "亮度波形图", "矢量示波器",
+    S5_TR("关闭", "Off"), S5_TR("亮度波形图", "Waveform"), S5_TR("矢量示波器", "Vectorscope"),
 };
 
 static const char *const WFM_SIZE_LABELS[WFM_SZ_COUNT] = {
-    "小", "中 (推荐)", "大",
+    S5_TR("小", "Small"), S5_TR("中 (推荐)", "Medium (Rec.)"), S5_TR("大", "Large"),
 };
 
 static const char *const WFM_POS_LABELS[WFM_POS_COUNT] = {
-    "右下角", "左下角", "右上角", "左上角",
+    S5_TR("右下角", "Bottom Right"), S5_TR("左下角", "Bottom Left"),
+    S5_TR("右上角", "Top Right"), S5_TR("左上角", "Top Left"),
 };
 
 static const char *const WFM_GATE_LABELS[WFM_GATE_COUNT] = {
-    "仅视频/录影", "拍照+视频常显",
+    S5_TR("仅视频/录影", "Video / Rec Only"), S5_TR("拍照+视频常显", "Photo + Video"),
 };
 
 /* Hardware opacity levels (real-HW verified: reg val 0 / <50% blanks the HW scope completely,
  * leaving only the OpenVG exterior frame; 50%/75%/100% are the 3 visible hardware levels). */
 static const char *const WFM_OPA_LABELS[WFM_OPA_COUNT] = {
-    "50% (半透)", "75% (原厂)", "100% (实心)",
+    S5_TR("50% (半透)", "50% (Semi)"), S5_TR("75% (原厂)", "75% (Stock)"), S5_TR("100% (实心)", "100% (Solid)"),
 };
 
 static const uint8_t WFM_OPA_PCT[WFM_OPA_COUNT] = { 50u, 75u, 100u };
@@ -559,14 +560,14 @@ static void wfm_fmt_status(void *ctx, char *buf, uint32_t cap) {
     buf[0] = '\0';
 
     if (!s_pb1_hooked) {
-        s5_str_append(buf, &pos, cap, "等待PB1(");
+        s5_str_append(buf, &pos, cap, S5_UI_L(s_ui, "等待PB1(", "Wait PB1("));
         s5_str_append_u32(buf, &pos, cap, s_anchors_ok);
         s5_str_append(buf, &pos, cap, "/4)");
         return;
     }
 
     if (s_wfm_mode == WFM_MODE_OFF) {
-        s5_str_append(buf, &pos, cap, "待机 (已挂接)");
+        s5_str_append(buf, &pos, cap, S5_UI_L(s_ui, "待机 (已挂接)", "Standby (Hooked)"));
         return;
     }
 
@@ -590,15 +591,15 @@ static void wfm_act_refresh(void *ctx) {
     wfm_sync_ui_and_commit();
     if (!s_ui || !s_ui->toast) return;
     if (!s_pb1_hooked)
-        s_ui->toast("等待 05_postboot1 就绪", 1500u);
+        s_ui->toast(S5_TR("等待 05_postboot1 就绪", "Waiting for 05_postboot1"), 1500u);
     else if (s_wfm_mode == WFM_MODE_OFF)
-        s_ui->toast("硬件波形图已关闭", 1500u);
+        s_ui->toast(S5_TR("硬件波形图已关闭", "HW Waveform is Off"), 1500u);
     else if (s_scope_gate == WFM_GATE_VIDEO_ONLY &&
              (wfm_rd8(VA_OSD_VIDEO_MODE_U8) & 0x04u) == 0u &&
              wfm_rd8(VA_OSD_MOVIE_REC) != 1u)
-        s_ui->toast("已同步(当前拍照模式，切视频显示)", 1800u);
+        s_ui->toast(S5_TR("已同步(当前拍照模式，切视频显示)", "Synced (Photo mode; switch to Video)"), 1800u);
     else
-        s_ui->toast("已同步，退出菜单即显示波形图", 1500u);
+        s_ui->toast(S5_TR("已同步，退出菜单即显示波形图", "Synced; exit menu to view scope"), 1500u);
 }
 
 /* ============================================================================
@@ -658,7 +659,7 @@ static int wfm_on_register(const S5PluginCtx *ctx) {
         (void)s_ui->set_hud_visible(s_hud_handle, 1);
 
     /* 3. Register Luminol L1 tab ("波形图", 9 items; rows 0..4 match baseline order) */
-    S5UiHandle l1 = s_ui->add_l1_tab("波形图", FOURCC_WFM);
+    S5UiHandle l1 = s_ui->add_l1_tab(S5_TR("波形图", "Waveform"), FOURCC_WFM);
     if (l1 < 0) {
         if (s_pb1_timer != S5_SCHED_INVALID_HANDLE && s_sched && s_sched->del_timer)
             (void)s_sched->del_timer(s_pb1_timer);
@@ -673,60 +674,60 @@ static int wfm_on_register(const S5PluginCtx *ctx) {
         {
             .plugin_fourcc = FOURCC_WFM, .item_id = 1u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "示波器模式",
+            .label = S5_TR("示波器模式", "Scope Mode"),
             .enum_labels = WFM_MODE_LABELS, .enum_count = WFM_MODE_COUNT,
             .ctx = &s_wfm_mode, .get_val = wfm_get_i32, .set_val = wfm_set_mode,
         },
         {
             .plugin_fourcc = FOURCC_WFM, .item_id = 2u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST,
-            .label = "显示尺寸",
+            .label = S5_TR("显示尺寸", "Scope Size"),
             .enum_labels = WFM_SIZE_LABELS, .enum_count = WFM_SZ_COUNT,
             .ctx = &s_wfm_size, .get_val = wfm_get_i32, .set_val = wfm_set_size,
         },
         {
             .plugin_fourcc = FOURCC_WFM, .item_id = 3u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST,
-            .label = "显示位置",
+            .label = S5_TR("显示位置", "Position"),
             .enum_labels = WFM_POS_LABELS, .enum_count = WFM_POS_COUNT,
             .ctx = &s_wfm_pos, .get_val = wfm_get_i32, .set_val = wfm_set_pos,
         },
         {
             .plugin_fourcc = FOURCC_WFM, .item_id = 4u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST,
-            .label = "生效场景",
+            .label = S5_TR("生效场景", "Active Modes"),
             .enum_labels = WFM_GATE_LABELS, .enum_count = WFM_GATE_COUNT,
             .ctx = &s_scope_gate, .get_val = wfm_get_i32, .set_val = wfm_set_gate,
         },
         {
             .plugin_fourcc = FOURCC_WFM, .item_id = 5u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "外部刻度边框",
+            .label = S5_TR("外部刻度边框", "Outer Graticule"),
             .ctx = &s_graticule, .get_val = wfm_get_i32, .set_val = wfm_set_graticule,
         },
         {
             .plugin_fourcc = FOURCC_WFM, .item_id = 8u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "硬件透明度",
+            .label = S5_TR("硬件透明度", "HW Opacity"),
             .enum_labels = WFM_OPA_LABELS, .enum_count = WFM_OPA_COUNT,
             .ctx = &s_opacity, .get_val = wfm_get_i32, .set_val = wfm_set_opacity,
         },
         {
             .plugin_fourcc = FOURCC_WFM, .item_id = 9u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST,
-            .label = "顶部避让状态栏",
+            .label = S5_TR("顶部避让状态栏", "Avoid Top Bar"),
             .ctx = &s_top_clear, .get_val = wfm_get_i32, .set_val = wfm_set_top_clear,
         },
         {
             .plugin_fourcc = FOURCC_WFM, .item_id = 6u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON | S5_UI_FLAG_LIVE,
             .refresh_ms = 500u,
-            .label = "硬件状态",
+            .label = S5_TR("硬件状态", "HW Status"),
             .format_val = wfm_fmt_status,
         },
         {
             .plugin_fourcc = FOURCC_WFM, .item_id = 7u, .kind = S5_UI_ACTION,
-            .label = "刷新硬件同步",
+            .label = S5_TR("刷新硬件同步", "Sync Hardware"),
             .on_action = wfm_act_refresh,
         },
     };

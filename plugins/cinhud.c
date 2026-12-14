@@ -133,13 +133,21 @@ static uint32_t         s_rec_t0_ms   = 0u;
 static uint32_t         s_last_hb_ms  = 0u;
 
 static const char *const ASPECT_LABELS[ASPECT_COUNT] = {
-    "关闭", "2.39:1 宽银幕", "9:16 竖屏", "2.39 + 9:16", "16:9 标框", "4:5 社媒",
+    S5_TR("关闭", "Off"),
+    S5_TR("2.39:1 宽银幕", "2.39:1 Scope"),
+    S5_TR("9:16 竖屏", "9:16 Vertical"),
+    "2.39 + 9:16",
+    S5_TR("16:9 标框", "16:9 Frame"),
+    S5_TR("4:5 社媒", "4:5 Social"),
 };
 static const char *const TELEM_LABELS[TELEM_COUNT] = {
-    "关闭", "顶部 (推荐)", "底部",
+    S5_TR("关闭", "Off"),
+    S5_TR("顶部 (推荐)", "Top (Recommended)"),
+    S5_TR("底部", "Bottom"),
 };
 static const char *const GATE_LABELS[GATE_COUNT] = {
-    "仅视频/录影", "拍照+视频常显",
+    S5_TR("仅视频/录影", "Video / REC Only"),
+    S5_TR("拍照+视频常显", "Photo + Video"),
 };
 
 static inline uint8_t ch_rd8(uint32_t va) {
@@ -813,11 +821,11 @@ static void ch_fmt_heat_state(void *ctx, char *buf, uint32_t cap) {
                  (th.main_ok && th.main_c >= 75) ||
                  (th.body_ok && th.body_c >= 55);
     if (is_hot) {
-        s5_str_append(buf, &pos, cap, "高温预警 (HOT)");
+        s5_str_append(buf, &pos, cap, S5_UI_L(s_ui, "高温预警 (HOT)", "Overheat (HOT)"));
     } else if ((th.main_ok && th.main_c >= 62) || (th.body_ok && th.body_c >= 46)) {
-        s5_str_append(buf, &pos, cap, "偏热 (注意散热)");
+        s5_str_append(buf, &pos, cap, S5_UI_L(s_ui, "偏热 (注意散热)", "Warm (Watch Temp)"));
     } else {
-        s5_str_append(buf, &pos, cap, "温度正常");
+        s5_str_append(buf, &pos, cap, S5_UI_L(s_ui, "温度正常", "Normal"));
     }
 }
 
@@ -860,7 +868,7 @@ static int ch_on_register(const S5PluginCtx *ctx) {
         (void)s_ui->set_hud_visible(s_hud_handle, want);
     }
 
-    S5UiHandle l1 = s_ui->add_l1_tab("录制HUD", FOURCC_CHUD);
+    S5UiHandle l1 = s_ui->add_l1_tab(S5_TR("录制HUD", "Cinema HUD"), FOURCC_CHUD);
     if (l1 < 0) {
         ch_on_deinit();
         return -10;
@@ -870,27 +878,27 @@ static int ch_on_register(const S5PluginCtx *ctx) {
         {
             .plugin_fourcc = FOURCC_CHUD, .item_id = 1u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "录制红框警示",
+            .label = S5_TR("录制红框警示", "REC Red Frame"),
             .ctx = &s_rec_frame, .get_val = ch_get_i32, .set_val = ch_set_toggle,
         },
         {
             .plugin_fourcc = FOURCC_CHUD, .item_id = 2u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "电影画幅辅助线",
+            .label = S5_TR("电影画幅辅助线", "Aspect Guides"),
             .enum_labels = ASPECT_LABELS, .enum_count = ASPECT_COUNT,
             .ctx = &s_aspect, .get_val = ch_get_i32, .set_val = ch_set_aspect,
         },
         {
             .plugin_fourcc = FOURCC_CHUD, .item_id = 3u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "遥测状态栏",
+            .label = S5_TR("遥测状态栏", "Telemetry Bar"),
             .enum_labels = TELEM_LABELS, .enum_count = TELEM_COUNT,
             .ctx = &s_telem_pos, .get_val = ch_get_i32, .set_val = ch_set_telem,
         },
         {
             .plugin_fourcc = FOURCC_CHUD, .item_id = 4u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST,
-            .label = "HUD生效场景",
+            .label = S5_TR("HUD生效场景", "HUD Visibility"),
             .enum_labels = GATE_LABELS, .enum_count = GATE_COUNT,
             .ctx = &s_gate, .get_val = ch_get_i32, .set_val = ch_set_gate,
         },
@@ -898,14 +906,14 @@ static int ch_on_register(const S5PluginCtx *ctx) {
             .plugin_fourcc = FOURCC_CHUD, .item_id = 5u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON | S5_UI_FLAG_LIVE,
             .refresh_ms = 500u,
-            .label = "实时电压与温度",
+            .label = S5_TR("实时电压与温度", "Power & Temps"),
             .format_val = ch_fmt_live_sensors,
         },
         {
             .plugin_fourcc = FOURCC_CHUD, .item_id = 6u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON | S5_UI_FLAG_LIVE,
             .refresh_ms = 500u,
-            .label = "过热监控状态",
+            .label = S5_TR("过热监控状态", "Thermal Status"),
             .format_val = ch_fmt_heat_state,
         },
     };

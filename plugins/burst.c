@@ -98,10 +98,10 @@ static S5IrqSpinlock     s_lock = S5_IRQ_SPINLOCK_INIT;
 static BurstState s_state;
 
 static const char *const MODE_LABELS[BURST_MODE_COUNT] = {
-    "原厂默认 (4VD)",
-    "极速解锁 (0VD)",
-    "高稳模式 (1VD)",
-    "保守模式 (2VD)",
+    S5_TR("原厂默认 (4VD)", "Stock (4VD)"),
+    S5_TR("极速解锁 (0VD)", "Max Unlock (0VD)"),
+    S5_TR("高稳模式 (1VD)", "Stable (1VD)"),
+    S5_TR("保守模式 (2VD)", "Safe (2VD)"),
 };
 
 static inline uint16_t rd_u16(uint32_t va) {
@@ -382,7 +382,7 @@ static void burst_fmt_latest(void *ctx, char *buf, uint32_t max_len) {
     }
     s5_irq_lock_release(&s_lock, cpsr);
 
-    burst_format_session_summary(found ? &snap : NULL, buf, max_len);
+    burst_format_session_summary_lang(found ? &snap : NULL, buf, max_len, s5_ui_svc_lang(s_ui));
 }
 
 static void burst_fmt_counts(void *ctx, char *buf, uint32_t max_len) {
@@ -404,15 +404,15 @@ static void burst_fmt_counts(void *ctx, char *buf, uint32_t max_len) {
     s5_irq_lock_release(&s_lock, cpsr);
 
     if (scount == 0u && tframes == 0u) {
-        (void)s5_strcpy_lim(buf, "0组 0帧", max_len);
+        (void)s5_strcpy_lim(buf, S5_UI_L(s_ui, "0组 0帧", "0 sets 0 shots"), max_len);
         return;
     }
     uint32_t pos = 0u;
     s5_str_append_u32(buf, &pos, max_len, scount);
-    s5_str_append(buf, &pos, max_len, "组 ");
+    s5_str_append(buf, &pos, max_len, S5_UI_L(s_ui, "组 ", " sets "));
     s5_str_append_u32(buf, &pos, max_len, tframes);
-    s5_str_append(buf, &pos, max_len, "帧 (");
-    s5_str_append(buf, &pos, max_len, has_active ? burst_shutter_tag(st, afc) : "待机");
+    s5_str_append(buf, &pos, max_len, S5_UI_L(s_ui, "帧 (", " shots ("));
+    s5_str_append(buf, &pos, max_len, has_active ? burst_shutter_tag(st, afc) : S5_UI_L(s_ui, "待机", "Idle"));
     s5_str_append_ch(buf, &pos, max_len, ')');
 }
 
@@ -426,7 +426,7 @@ static void burst_act_clear(void *ctx) {
     if (s_ui) {
         if (s_ui->is_open && s_ui->is_open())
             s_ui->invalidate();
-        s_ui->toast("已清空测速记录", 1200u);
+        s_ui->toast(S5_TR("已清空测速记录", "Burst log cleared"), 1200u);
     }
 }
 
@@ -443,7 +443,7 @@ static int burst_on_register(const S5PluginCtx *ctx) {
     s_ui   = (const S5UiSvc   *)ctx->query_service(S5_SVC_UI,   1u);
     if (!s_sys  || s_sys->struct_size  < (uint32_t)(offsetof(S5SysSvc, hw_cold_reboot) + sizeof(s_sys->hw_cold_reboot)) ||
         !s_hook || s_hook->struct_size < (uint32_t)sizeof(S5HookSvc) ||
-        !s_ui   || s_ui->struct_size   < (uint32_t)sizeof(S5UiSvc)) {
+        !s_ui   || s_ui->struct_size   < (uint32_t)(offsetof(S5UiSvc, close) + sizeof(s_ui->close))) {
         return -2;
     }
 
@@ -464,14 +464,14 @@ static int burst_on_register(const S5PluginCtx *ctx) {
     burst_state_reset(&s_state);
 
     /* Register Luminol UI BEFORE hooks so UI failure never publishes live firmware hooks */
-    S5UiHandle l1 = s_ui->add_l1_tab("连拍速度", FOURCC_BRST);
+    S5UiHandle l1 = s_ui->add_l1_tab(S5_TR("连拍速度", "Burst Speed"), FOURCC_BRST);
     if (l1 < 0) return -10;
 
     static const S5UiItemSpec items[4] = {
         {
             .plugin_fourcc = FOURCC_BRST, .item_id = 1u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "电子快门连拍",
+            .label = S5_TR("电子快门连拍", "E-Shutter Burst"),
             .enum_labels = MODE_LABELS, .enum_count = BURST_MODE_COUNT,
             .get_val = burst_get_mode, .set_val = burst_set_mode,
         },
@@ -479,19 +479,19 @@ static int burst_on_register(const S5PluginCtx *ctx) {
             .plugin_fourcc = FOURCC_BRST, .item_id = 2u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON | S5_UI_FLAG_LIVE,
             .refresh_ms = 250u,
-            .label = "最近连拍实测",
+            .label = S5_TR("最近连拍实测", "Latest Burst"),
             .format_val = burst_fmt_latest,
         },
         {
             .plugin_fourcc = FOURCC_BRST, .item_id = 3u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_LIVE,
             .refresh_ms = 250u,
-            .label = "已记录数据",
+            .label = S5_TR("已记录数据", "Recorded Data"),
             .format_val = burst_fmt_counts,
         },
         {
             .plugin_fourcc = FOURCC_BRST, .item_id = 5u, .kind = S5_UI_ACTION,
-            .label = "清空测速记录",
+            .label = S5_TR("清空测速记录", "Clear Burst Log"),
             .on_action = burst_act_clear,
         },
     };

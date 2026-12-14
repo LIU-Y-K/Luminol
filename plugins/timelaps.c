@@ -444,52 +444,57 @@ static void format_ev(void *ctx, char *buf, uint32_t len)
 static void format_frames(void *ctx, char *buf, uint32_t len)
 {
     uint32_t pos = 0;
-    s5_str_append_u32(buf, &pos, len, (uint32_t)get_setting(ctx));
-    s5_str_append(buf, &pos, len, " 帧");
+    const uint32_t frames = (uint32_t)get_setting(ctx);
+    s5_str_append_u32(buf, &pos, len, frames);
+    s5_str_append(buf, &pos, len, S5_UI_L(s_ui, " 帧", frames == 1u ? " frame" : " frames"));
 }
 
 static void edit_setting(void *ctx);
 
-static const char *const s_policies[] = {"原厂自动曝光", "ISO优先", "快门优先"};
+static const char *const s_policies[] = {
+    S5_TR("原厂自动曝光", "Stock AE"),
+    S5_TR("ISO优先", "ISO Priority"),
+    S5_TR("快门优先", "Shutter Priority"),
+};
 static const S5UiItemSpec s_items[] = {
     {
         .plugin_fourcc = TL_FOURCC, .item_id = 1, .kind = S5_UI_ENUM,
-        .flags = S5_UI_FLAG_PERSIST, .label = "曝光策略",
+        .flags = S5_UI_FLAG_PERSIST, .label = S5_TR("曝光策略", "AE Policy"),
         .enum_labels = s_policies, .enum_count = 3,
         .ctx = &s_policy, .get_val = get_setting, .set_val = set_policy,
     }, {
         .plugin_fourcc = TL_FOURCC, .item_id = 2, .kind = S5_UI_INT,
-        .flags = S5_UI_FLAG_PERSIST, .label = "最低ISO",
+        .flags = S5_UI_FLAG_PERSIST, .label = S5_TR("最低ISO", "Min ISO"),
         .int_min = S5_TL_ISO_MIN_STEP, .int_max = S5_TL_ISO_MAX_STEP,
         .int_step = 1, .format_val = format_iso, .on_action = edit_setting,
         .ctx = &s_iso_min, .get_val = get_setting, .set_val = set_iso_min,
     }, {
         .plugin_fourcc = TL_FOURCC, .item_id = 3, .kind = S5_UI_INT,
-        .flags = S5_UI_FLAG_PERSIST, .label = "最高ISO",
+        .flags = S5_UI_FLAG_PERSIST, .label = S5_TR("最高ISO", "Max ISO"),
         .int_min = S5_TL_ISO_MIN_STEP, .int_max = S5_TL_ISO_MAX_STEP,
         .int_step = 1, .format_val = format_iso, .on_action = edit_setting,
         .ctx = &s_iso_max, .get_val = get_setting, .set_val = set_iso_max,
     }, {
         .plugin_fourcc = TL_FOURCC, .item_id = 4, .kind = S5_UI_INT,
-        .flags = S5_UI_FLAG_PERSIST, .label = "最快快门",
+        .flags = S5_UI_FLAG_PERSIST, .label = S5_TR("最快快门", "Fastest Shutter"),
         .int_min = S5_TL_SHUTTER_MIN_STEP, .int_max = S5_TL_SHUTTER_MAX_STEP,
         .int_step = 1, .format_val = format_shutter, .on_action = edit_setting,
         .ctx = &s_shutter_min, .get_val = get_setting, .set_val = set_shutter_min,
     }, {
         .plugin_fourcc = TL_FOURCC, .item_id = 5, .kind = S5_UI_INT,
-        .flags = S5_UI_FLAG_PERSIST, .label = "最慢快门",
+        .flags = S5_UI_FLAG_PERSIST, .label = S5_TR("最慢快门", "Slowest Shutter"),
         .int_min = S5_TL_SHUTTER_MIN_STEP, .int_max = S5_TL_SHUTTER_MAX_STEP,
         .int_step = 1, .format_val = format_shutter, .on_action = edit_setting,
         .ctx = &s_shutter_max, .get_val = get_setting, .set_val = set_shutter_max,
     }, {
         .plugin_fourcc = TL_FOURCC, .item_id = 6, .kind = S5_UI_INT,
-        .flags = S5_UI_FLAG_PERSIST, .label = "切换曝光差",
+        .flags = S5_UI_FLAG_PERSIST, .label = S5_TR("切换曝光差", "Switch EV Diff"),
         .int_min = 0, .int_max = 18, .int_step = 1,
         .ctx = &s_switch_error, .get_val = get_setting, .set_val = set_switch_error,
         .format_val = format_ev, .on_action = edit_setting,
     }, {
         .plugin_fourcc = TL_FOURCC, .item_id = 7, .kind = S5_UI_INT,
-        .flags = S5_UI_FLAG_PERSIST, .label = "切换连续帧数",
+        .flags = S5_UI_FLAG_PERSIST, .label = S5_TR("切换连续帧数", "Switch Frames"),
         .int_min = 1, .int_max = 99, .int_step = 1,
         .ctx = &s_switch_frames, .get_val = get_setting, .set_val = set_switch_frames,
         .format_val = format_frames, .on_action = edit_setting,
@@ -600,8 +605,9 @@ static void render_editor(void *ctx, int32_t width, int32_t height)
     const int32_t x = (width - panel_w) / 2;
     const int32_t y = (height - panel_h) / 2;
     const bool shutter = item->ctx == &s_shutter_min || item->ctx == &s_shutter_max;
-    const char *unit = shutter ? "秒" : item->ctx == &s_switch_error ? "EV" :
-                      item->ctx == &s_switch_frames ? "帧" : "";
+    const char *unit = shutter ? S5_TR("秒", "s") : item->ctx == &s_switch_error ? "EV" :
+                      item->ctx == &s_switch_frames
+                          ? S5_UI_L(s_ui, "帧", get_setting(item->ctx) == 1 ? "frame" : "frames") : "";
     const int32_t unit_w = unit[0] ? s_ui->gfx_measure_text(0, unit) + 10 : 0;
     const int32_t value_w = s_ui->gfx_measure_text(0, value);
     const int32_t available = panel_w - 48 - unit_w;
@@ -610,9 +616,9 @@ static void render_editor(void *ctx, int32_t width, int32_t height)
     const int32_t number_x = fits ? (width - scale * value_w - unit_w) / 2 : 0;
     const int32_t number_y = y + 53;
     const int32_t controls_y = y + panel_h - 76;
-    const char *left = shutter ? "←  更快" : "←  减少";
-    const char *right = shutter ? "更慢  →" : "增加  →";
-    const char *finish = "SET / 删除键  返回";
+    const char *left = shutter ? S5_TR("←  更快", "←  Faster") : S5_TR("←  减少", "←  Decrease");
+    const char *right = shutter ? S5_TR("更慢  →", "Slower  →") : S5_TR("增加  →", "Increase  →");
+    const char *finish = S5_TR("SET / 删除键  返回", "SET / Delete  Back");
 
     s_ui->gfx_fill_rrect(0, 0, width, height, 0, 0x08090bf0u);
     s_ui->gfx_fill_rrect(x, y, panel_w, panel_h, 12, 0x171a20ffu);
@@ -630,9 +636,9 @@ static void render_editor(void *ctx, int32_t width, int32_t height)
 
     const char *hint = NULL;
     if (__atomic_load_n(&s_editor_at_limit, __ATOMIC_RELAXED))
-        hint = "已到可调边界";
+        hint = S5_TR("已到可调边界", "Limit reached");
     else if (item->ctx == &s_switch_frames)
-        hint = "曝光差连续达标才切换";
+        hint = S5_TR("曝光差连续达标才切换", "Switches after consecutive EV diff");
     if (hint)
         s_ui->gfx_draw_text((width - s_ui->gfx_measure_text(1, hint)) / 2,
                             controls_y - 32, 1, S5_UI_COL_MUTED, hint);
@@ -708,10 +714,10 @@ static int timelapse_on_register(const S5PluginCtx *ctx)
 
     s_sys = sys;
     s_ui = ui;
-    const S5UiHandle l1 = ui->add_l1_tab("延时曝光", TL_FOURCC);
+    const S5UiHandle l1 = ui->add_l1_tab(S5_TR("延时曝光", "Timelapse AE"), TL_FOURCC);
     if (l1 < 0)
         return -5;
-    s_settings_page = ui->add_l2_tab(l1, "曝光规则");
+    s_settings_page = ui->add_l2_tab(l1, S5_TR("曝光规则", "AE Rules"));
     if (s_settings_page < 0)
         return -5;
     for (size_t i = 0; i < sizeof(s_items) / sizeof(s_items[0]); ++i) {
@@ -719,7 +725,7 @@ static int timelapse_on_register(const S5PluginCtx *ctx)
             return -5;
     }
     const S5UiHudSpec editor = {
-        .plugin_fourcc = TL_FOURCC, .name = "延时曝光数值编辑",
+        .plugin_fourcc = TL_FOURCC, .name = S5_TR("延时曝光数值编辑", "Timelapse AE Editor"),
         .on_render = render_editor, .on_key = editor_key,
     };
     s_editor_hud = ui->register_hud(&editor);

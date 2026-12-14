@@ -45,7 +45,7 @@ typedef uint32_t (*get_saved_lang_fn)(void);
 #define MODE_COUNT          28
 
 static const char *const LANG_MODE_LABELS[MODE_COUNT] = {
-    "Stock",
+    S5_TR("原厂默认", "Stock"),
     "\xE7\xAE\x80\xE4\xBD\x93\xE4\xB8\xAD\xE6\x96\x87",                         /* 简体中文 */
     "\xE7\xB9\x81\xE9\xAB\x94\xE4\xB8\xAD\xE6\x96\x87",                         /* 繁體中文 */
     "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E",                                     /* 日本語 */
@@ -339,11 +339,11 @@ static void on_apply_now(void *ctx) {
     if (!s_ui || !s_ui->toast) return;
     int rc = apply_live_lang_if_ready();
     if (s_lang_mode == MODE_STOCK) {
-        s_ui->toast("Stock mode active", 1400u);
+        s_ui->toast(S5_TR("已启用原厂模式", "Stock mode active"), 1400u);
     } else if (rc > 0) {
-        s_ui->toast("OSD language switched", 1400u);
+        s_ui->toast(S5_TR("已切换菜单语言", "OSD language switched"), 1400u);
     } else {
-        s_ui->toast("OSD pending boot init", 1400u);
+        s_ui->toast(S5_TR("菜单语言初始化中", "OSD pending boot init"), 1400u);
     }
 }
 
@@ -377,7 +377,7 @@ static int cn_lang_on_register(const S5PluginCtx *ctx) {
 
     if (!s_sys  || s_sys->struct_size  < (uint32_t)(offsetof(S5SysSvc, hw_cold_reboot) + sizeof(s_sys->hw_cold_reboot)) ||
         !s_hook || s_hook->struct_size < (uint32_t)sizeof(S5HookSvc) ||
-        !s_ui   || s_ui->struct_size   < (uint32_t)sizeof(S5UiSvc))
+        !s_ui   || s_ui->struct_size   < (uint32_t)(offsetof(S5UiSvc, close) + sizeof(s_ui->close)))
         return -2;
 
     s_deinit         = 0u;
@@ -387,7 +387,7 @@ static int cn_lang_on_register(const S5PluginCtx *ctx) {
     s_kv_h           = (s_kv && s_kv->struct_size >= (uint32_t)sizeof(S5KvSvc) && s_kv->open_self)
                          ? s_kv->open_self() : S5_KV_INVALID_HANDLE;
 
-    S5UiHandle l1 = s_ui->add_l1_tab("Language Unlock", FOURCC_CNLG);
+    S5UiHandle l1 = s_ui->add_l1_tab(S5_TR("语言解锁", "Language Unlock"), FOURCC_CNLG);
     if (l1 < 0)
         return -3;
 
@@ -396,7 +396,7 @@ static int cn_lang_on_register(const S5PluginCtx *ctx) {
     static const S5UiItemSpec it_mode = {
         .plugin_fourcc = FOURCC_CNLG, .item_id = 1u, .kind = S5_UI_ENUM,
         .flags         = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-        .label         = "Language Override",
+        .label         = S5_TR("菜单语言覆写", "Language Override"),
         .enum_labels   = s_active_labels,
         .enum_count    = MODE_COUNT,
         .get_val       = get_lang_mode,
@@ -405,19 +405,19 @@ static int cn_lang_on_register(const S5PluginCtx *ctx) {
     static const S5UiItemSpec it_ext = {
         .plugin_fourcc = FOURCC_CNLG, .item_id = 4u, .kind = S5_UI_TOGGLE,
         .flags         = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-        .label         = "Extended Languages",
+        .label         = S5_TR("扩展全部语言", "Extended Languages"),
         .get_val       = get_ext_langs,
         .set_val       = set_ext_langs,
     };
     static const S5UiItemSpec it_cur = {
         .plugin_fourcc = FOURCC_CNLG, .item_id = 2u, .kind = S5_UI_INFO,
         .flags         = S5_UI_FLAG_LIVE, .refresh_ms = 500u,
-        .label         = "Active OSD Lang",
+        .label         = S5_TR("当前OSD语言", "Active OSD Lang"),
         .format_val    = format_active_osd_lang,
     };
     static const S5UiItemSpec it_apply = {
         .plugin_fourcc = FOURCC_CNLG, .item_id = 3u, .kind = S5_UI_ACTION,
-        .label         = "Apply Now",
+        .label         = S5_TR("立即应用", "Apply Now"),
         .on_action     = on_apply_now,
     };
 

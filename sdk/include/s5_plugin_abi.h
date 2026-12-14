@@ -263,6 +263,11 @@ typedef struct {
     /* Sys v2 unified debug-log control (ABI v3.2) */
     int           (*log_is_enabled)(void);
     int           (*log_flush)(void);
+    /* UI v2 i18n language control (ABI v3.3) */
+    uint8_t       (*ui_get_lang)(void);
+    uint8_t       (*ui_get_lang_mode)(void);
+    int           (*ui_set_lang_mode)(uint8_t mode);
+    const char   *(*ui_tr_pick)(const char *zh, const char *en);
 } S5CoreApi;
 
 /* ============================================================================
@@ -329,6 +334,29 @@ static inline int s5_api_log_flush(const S5CoreApi *api) {
     } while (0)
 #define S5_API_LOG_FLUSH(api)    ((void)s5_api_log_flush((api)))
 
+/* ============================================================================
+ * Internationalization Helpers (UI v2: S5_UI_L / S5_API_L)
+ * Safe against older v1 Core (defaults cleanly to S5_LANG_ZH if v2 absent).
+ * ============================================================================ */
+static inline uint8_t s5_ui_svc_lang(const S5UiSvc *ui) {
+    if (ui &&
+        ui->struct_size >= (uint32_t)(offsetof(S5UiSvc, get_lang) + sizeof(ui->get_lang)) &&
+        ui->get_lang)
+        return ui->get_lang();
+    return S5_LANG_ZH;
+}
+
+static inline uint8_t s5_api_lang(const S5CoreApi *api) {
+    if (api &&
+        api->struct_size >= (uint32_t)(offsetof(S5CoreApi, ui_get_lang) + sizeof(api->ui_get_lang)) &&
+        api->ui_get_lang)
+        return api->ui_get_lang();
+    return S5_LANG_ZH;
+}
+
+#define S5_UI_L(ui, zh, en)   s5_tr_pick(s5_ui_svc_lang((ui)), (zh), (en))
+#define S5_API_L(api, zh, en) s5_tr_pick(s5_api_lang((api)), (zh), (en))
+
 static inline int s5_plugin_bind_api(const S5PluginCtx *ctx, S5CoreApi *out) {
     if (!ctx || !out || ctx->abi_major != S5_PLUGIN_ABI_MAJOR || !ctx->query_service)
         return -1;
@@ -392,7 +420,7 @@ static inline int s5_plugin_bind_api(const S5PluginCtx *ctx, S5CoreApi *out) {
         out->kv_exists = kv->exists; out->kv_del = kv->del;
         out->kv_clear_self = kv->clear_self; out->kv_flush = kv->flush;
     }
-    if (ui && ui->struct_size >= (uint32_t)sizeof(S5UiSvc)) {
+    if (ui && ui->struct_size >= (uint32_t)(offsetof(S5UiSvc, close) + sizeof(ui->close))) {
         out->gfx_rect_rgba8 = ui->gfx_rect_rgba8; out->gfx_fill_rrect = ui->gfx_fill_rrect;
         out->gfx_draw_text = ui->gfx_draw_text; out->gfx_measure_text = ui->gfx_measure_text;
         out->fw_egl_query_surface = ui->fw_egl_query_surface; out->fw_commit_ui = ui->fw_commit_ui;
@@ -403,6 +431,12 @@ static inline int s5_plugin_bind_api(const S5PluginCtx *ctx, S5CoreApi *out) {
         out->ui_mark_cfg_dirty = ui->mark_cfg_dirty; out->ui_toast = ui->toast;
         out->ui_show_dialog = ui->show_dialog; out->ui_close_dialog = ui->close_dialog;
         out->ui_is_open = ui->is_open; out->ui_open = ui->open; out->ui_close = ui->close;
+        if (ui->struct_size >= (uint32_t)(offsetof(S5UiSvc, tr_pick) + sizeof(ui->tr_pick))) {
+            out->ui_get_lang      = ui->get_lang;
+            out->ui_get_lang_mode = ui->get_lang_mode;
+            out->ui_set_lang_mode = ui->set_lang_mode;
+            out->ui_tr_pick       = ui->tr_pick;
+        }
     }
     if (key && key->struct_size >= (uint32_t)sizeof(S5KeySvc)) {
         out->key_register = key->register_hook; out->key_unregister = key->unregister_hook;

@@ -254,6 +254,10 @@ const S5PluginDesc *s5_plugin_entry(void) {
 - **物理按键语义**：上/下/拨轮移光标，左/右在 `一级条 ↔ 二级条 ↔ 右侧列表` 间切列（存在三列菜单且进入最右侧列表时，最左侧一级主菜单自动折叠为竖线指示栏），前后拨盘在列表内 `-1/+1`，`SET`/`AF-ON`/摇杆中键确认，`Q.MENU`/`PLAY`/`BACK` 关弹窗或保存退出，`DISP.` 查看被省略为 `...` 的条目全文（恢复默认位于 **「全局设置 → 配置管理」**）。
 - **原生官方 FDL 矢量字库（无需补字、零 TTF 依赖）**：`S5_DK.BIN` 直接调用相机 `05_postboot1` 原生 FDL 矢量字库引擎，复用 `2,411` 基础/ASCII/全角标点字形 + `20_osdover` 内置 `21,107` 简中字形（含 **`20,902/20,902` 全部 Unicode 基本汉字 `U+4E00..U+9FA5`**，100% 覆盖 GB2312 一二级汉字）。插件文案可任意使用中英文与标点，**永远不需要重新生成字库或重编 `S5_DK.BIN`**。
 - **统一 A/B 乒乓 KV 存储（`A:\S5_UD_A.BIN` / `B.BIN`）**：`api->kv_open_self()` 按规范化插件名自动隔离；支持 `i32/u32/i64/str/blob`（单值 `<= 1024 B`）及 `S5_UI_FLAG_PERSIST` 控件托管；`api->kv_flush()` 同步交替写旧槽防断电；停用插件（或注释 `LIST.TXT`）时其 KV 命名空间会持久化保留（不自动清零），重新启用后自动恢复原有配置。
+- **中/英双语国际化（`sdk/include/s5_i18n.h` · `UI3 ` v2）**：
+  - 用户可在 **「全局设置 → 配置管理 → 界面语言（UI Language）」** 选择 **跟随系统（默认，简/繁中 OSD 映射为中文，其余语言映射为英文）/ 简体中文 / English**，持久化于 `__core__/_ui.61441`，切换即时生效无需重启。
+  - **静态声明式文案**（`add_l1_tab` / `add_l2_tab` / `create_page` / `S5UiItemSpec.label` / `enum_labels[]` / `int_unit` / `S5KeyActionSpec.label` / 静态 `toast` & `show_dialog`）使用 **`S5_TR("中文", "English")`**（打包为单 NUL 结尾 C 字符串 `"\x1E" zh "\x1F" en`，零 ABI 破坏、零 `.bss`、渲染器按当前语言零拷贝解析）。
+  - **动态拼接文案**（`format_val` / `strcat` / `snprintf` / HUD 文本）使用 **`S5_UI_L(s_ui, "中文", "English")`**（直用 `S5UiSvc`）或 **`S5_API_L(s_api, "中文", "English")`**（使用 `S5CoreApi`）；切勿将 `S5_TR(...)` 拼入 `char[]` 缓冲。
 - **统一调试日志规范（严禁散落 `*.LOG` 文件与手动导出按钮）**：
   - 全部日志统一受 **「全局设置 → 配置管理 → 调试日志」**（默认 **关**，KV `__core__/_ui.61445` 持久化）控制，统一写入 4 KiB 持久 RAM 环形日志与单一 SD 文件 **`A:\S5_DK.LOG`**（回退 `B:\S5_DK.LOG`）。
   - **严禁**任何插件直接调用 `file_write_all()` / `file_open()` 在 SD 卡创建独立的 `*.LOG` 文件，**严禁**在插件菜单内添加「导出日志」按钮。

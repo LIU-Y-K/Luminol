@@ -406,16 +406,18 @@ static void ui_draw_tri(int32_t surf_h, int32_t cx, int32_t cy_top, int32_t half
 
 /* ========================= NATIVE OFFICIAL FDL VECTOR FONT ENGINE ========================= */
 
-static uint32_t ui_next_utf8(const uint8_t **pp) {
+static uint32_t ui_next_utf8_lim(const uint8_t **pp, const uint8_t *e) {
     const uint8_t *p = *pp;
     uint32_t cp;
+    if (e && p >= e)
+        return 0u;
     if (p[0] < 0x80u) {
         cp = p[0]; *pp = p + 1;
-    } else if ((p[0] & 0xE0u) == 0xC0u && p[1]) {
+    } else if ((p[0] & 0xE0u) == 0xC0u && (!e || p + 2 <= e) && p[1]) {
         cp = ((uint32_t)(p[0] & 0x1Fu) << 6) | (p[1] & 0x3Fu); *pp = p + 2;
-    } else if ((p[0] & 0xF0u) == 0xE0u && p[1] && p[2]) {
+    } else if ((p[0] & 0xF0u) == 0xE0u && (!e || p + 3 <= e) && p[1] && p[2]) {
         cp = ((uint32_t)(p[0] & 0x0Fu) << 12) | ((uint32_t)(p[1] & 0x3Fu) << 6) | (p[2] & 0x3Fu); *pp = p + 3;
-    } else if ((p[0] & 0xF8u) == 0xF0u && p[1] && p[2] && p[3]) {
+    } else if ((p[0] & 0xF8u) == 0xF0u && (!e || p + 4 <= e) && p[1] && p[2] && p[3]) {
         cp = ((uint32_t)(p[0] & 0x07u) << 18) | ((uint32_t)(p[1] & 0x3Fu) << 12) |
              ((uint32_t)(p[2] & 0x3Fu) << 6) | (p[3] & 0x3Fu);
         *pp = p + 4;
@@ -970,6 +972,9 @@ void s5_ui_ensure_cjk_font(void) {
             if (ok) {
                 ui_fdl_reset_reopen_backoff();
                 s5_ui_diag_event("FDLO", live_eng, opened_ctx, live_bank);
+                /* Trigger an immediate repaint if UI/dialog/HUD is open (e.g. Force-ZH after EN switch) */
+                g_ui_state.dirty = 1u;
+                s5_dmb_sy();
             } else if (live_eng != 0u && live_bank != S5_FDL_BANK_SC) {
                 if (newly_alloc) {
                     /* Initial Step 2 open failed after allocating 1 MiB font buffer: free it immediately! */
@@ -1051,14 +1056,17 @@ static int32_t ui_measure_text_span(uint8_t style, const char *s, const char *en
     const uint8_t *e = (const uint8_t *)end;
     int32_t cx = 0;
     while (*p && (!e || p < e)) {
-        uint32_t cp = ui_next_utf8(&p);
+        uint32_t cp = ui_next_utf8_lim(&p, e);
         cx += ui_char_width_px((uint32_t)style, cp);
     }
     return cx;
 }
 
 int32_t s5_ui_gfx_measure_text(uint8_t style, const char *s) {
-    return ui_measure_text_span(style, s, 0);
+    const char *ptr = "";
+    uint32_t len = 0u;
+    s5_tr_resolve_span(s, s5_ui_get_lang(), &ptr, &len);
+    return ui_measure_text_span(style, ptr, ptr + len);
 }
 
 static void ui_draw_fdl_str(int32_t surf_h, uint32_t color_id, uint32_t style,
@@ -1242,9 +1250,39 @@ static void ui_draw_fdl_str(int32_t surf_h, uint32_t color_id, uint32_t style,
     s5_fw_vg_set_paint(g_ui_state.paint_stroke, VG_STROKE_PATH);
 }
 
+static void ui_copy_span_trunc(char *dst, uint32_t cap, const char *ptr, uint32_t len) {
+    if (!dst || cap == 0u) return;
+    uint32_t n = (len < cap - 1u) ? len : (cap - 1u);
+    for (uint32_t i = 0u; i < n; ++i)
+        dst[i] = ptr[i];
+    if (n < len && n > 0u && (((uint8_t)ptr[n] & 0xC0u) == 0x80u)) {
+        while (n > 0u && (((uint8_t)dst[n - 1u] & 0xC0u) == 0x80u))
+            n--;
+        if (n > 0u && ((uint8_t)dst[n - 1u] >= 0xC0u))
+            n--;
+    }
+    dst[n] = '\0';
+}
+
 static void ui_draw_text_col(int32_t surf_h, uint32_t color_id, uint32_t style,
                              int32_t x, int32_t y_top, const char *s) {
-    ui_draw_fdl_str(surf_h, color_id, style, x, y_top, s);
+    if (!s || !s[0]) return;
+    if ((uint8_t)s[0] != (uint8_t)S5_TR_PREFIX_CH) {
+        ui_draw_fdl_str(surf_h, color_id, style, x, y_top, s);
+        return;
+    }
+    uint8_t lang = s5_ui_get_lang();
+    const char *ptr = "";
+    uint32_t len = 0u;
+    s5_tr_resolve_span(s, lang, &ptr, &len);
+    if (len == 0u) return;
+    if (ptr[len] == '\0') {
+        ui_draw_fdl_str(surf_h, color_id, style, x, y_top, ptr);
+        return;
+    }
+    char tr_buf[160];
+    ui_copy_span_trunc(tr_buf, (uint32_t)sizeof(tr_buf), ptr, len);
+    ui_draw_fdl_str(surf_h, color_id, style, x, y_top, tr_buf);
 }
 
 /* Overflow-safe UTF-8 text drawer: guarantees text stays inside [x, x + max_w].
@@ -1252,10 +1290,23 @@ static void ui_draw_text_col(int32_t surf_h, uint32_t color_id, uint32_t style,
 static void ui_draw_text_fit(int32_t surf_h, uint32_t color_id, uint32_t style,
                              int32_t x, int32_t y_top, int32_t max_w, int align_right, const char *s) {
     if (!s || !s[0] || max_w <= 0) return;
-    int32_t full_w = ui_measure_text_span((uint8_t)style, s, 0);
-    if (full_w <= max_w) {
+    uint8_t lang = s5_ui_get_lang();
+    const char *ptr = "";
+    uint32_t len = 0u;
+    s5_tr_resolve_span(s, lang, &ptr, &len);
+    if (len == 0u) return;
+
+    const char *end = ptr + len;
+    int32_t full_w = ui_measure_text_span((uint8_t)style, ptr, end);
+    char tmp[160];
+    if (full_w <= max_w && (ptr[len] == '\0' || len < (uint32_t)sizeof(tmp))) {
         int32_t draw_x = align_right ? (x + max_w - full_w) : x;
-        ui_draw_fdl_str(surf_h, color_id, style, draw_x, y_top, s);
+        if (ptr[len] == '\0') {
+            ui_draw_fdl_str(surf_h, color_id, style, draw_x, y_top, ptr);
+        } else {
+            ui_copy_span_trunc(tmp, (uint32_t)sizeof(tmp), ptr, len);
+            ui_draw_fdl_str(surf_h, color_id, style, draw_x, y_top, tmp);
+        }
         return;
     }
 
@@ -1263,15 +1314,15 @@ static void ui_draw_text_fit(int32_t surf_h, uint32_t color_id, uint32_t style,
     if (ell_w > max_w) return;
 
     int32_t budget = max_w - ell_w;
-    char tmp[128];
-    const uint8_t *p = (const uint8_t *)s;
-    const char *cut = s;
+    const uint8_t *p = (const uint8_t *)ptr;
+    const uint8_t *e = (const uint8_t *)end;
+    const char *cut = ptr;
     int32_t cx = 0;
-    while (*p) {
+    while (p < e && *p) {
         const uint8_t *prev = p;
-        uint32_t cp = ui_next_utf8(&p);
+        uint32_t cp = ui_next_utf8_lim(&p, e);
         int32_t adv = ui_char_width_px(style, cp);
-        if (cx + adv > budget || (uint32_t)((const char *)p - s) > sizeof(tmp) - 4u) {
+        if (cx + adv > budget || (uint32_t)((const char *)p - ptr) > sizeof(tmp) - 4u) {
             cut = (const char *)prev;
             break;
         }
@@ -1280,7 +1331,7 @@ static void ui_draw_text_fit(int32_t surf_h, uint32_t color_id, uint32_t style,
     }
 
     uint32_t n = 0u;
-    const char *sp = s;
+    const char *sp = ptr;
     while (sp < cut && n + 4u < sizeof(tmp))
         tmp[n++] = *sp++;
     tmp[n++] = '.';
@@ -1345,7 +1396,7 @@ static int ui_dialog_layout_lines(const char *msg, int32_t max_w, int max_lines,
         while (*p && *p != '\n') {
             if (*p == '\r') { p++; continue; }
             const uint8_t *up = (const uint8_t *)p;
-            uint32_t cp = ui_next_utf8(&up);
+            uint32_t cp = ui_next_utf8_lim(&up, 0);
             int32_t adv = ui_char_width_px(0u, cp);
             if (cx > 0 && cx + adv > max_w && n_lines + 1 < max_lines) {
                 break;
@@ -1707,7 +1758,7 @@ static void ui_render_panel(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t 
     }
 
     if (rows_to_draw == 0u) {
-        const char *empty_msg = "当前分类暂无项目";
+        const char *empty_msg = S5_TR("当前分类暂无项目", "No items in this category");
         int32_t ew = s5_ui_gfx_measure_text(0u, empty_msg);
         ui_draw_text_col(surf_h, S5_UI_COL_MUTED, 0u,
                          rx + (rw - ew) / 2, ui_text_vcenter(hdr_h, vp_h - hdr_h, 0u), empty_msg);
