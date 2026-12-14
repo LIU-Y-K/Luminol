@@ -260,7 +260,74 @@ typedef struct {
     int           (*file_exists)(const char *path);
     int           (*dir_exists)(const char *dir_path);
     int           (*file_size64)(uint32_t fd, uint64_t *out_size);
+    /* Sys v2 unified debug-log control (ABI v3.2) */
+    int           (*log_is_enabled)(void);
+    int           (*log_flush)(void);
 } S5CoreApi;
+
+/* ============================================================================
+ * Unified Plugin Debug Log Helpers & Macros (Global Settings -> Debug Log)
+ *
+ * All plugin logs MUST use these macros and NEVER write per-plugin *.LOG files
+ * on the SD card. All logs consolidate into the persistent RAM ring buffer and
+ * the single unified A:\S5_DK.LOG (fallback B:\S5_DK.LOG).
+ * Note: *_LOG_FLUSH is task-context ONLY (never call from ISR or POWER_OFF).
+ * ============================================================================ */
+static inline int s5_sys_log_enabled(const S5SysSvc *sys) {
+    return (sys &&
+            sys->struct_size >= (uint32_t)(offsetof(S5SysSvc, log_is_enabled) + sizeof(sys->log_is_enabled)) &&
+            sys->log_is_enabled && sys->log_is_enabled() != 0) ? 1 : 0;
+}
+
+static inline int s5_sys_log_flush(const S5SysSvc *sys) {
+    if (!s5_sys_log_enabled(sys))
+        return 0;
+    if (sys->struct_size < (uint32_t)(offsetof(S5SysSvc, log_flush) + sizeof(sys->log_flush)) || !sys->log_flush)
+        return -1;
+    return sys->log_flush();
+}
+
+static inline int s5_api_log_enabled(const S5CoreApi *api) {
+    return (api &&
+            api->struct_size >= (uint32_t)(offsetof(S5CoreApi, log_is_enabled) + sizeof(api->log_is_enabled)) &&
+            api->log_is_enabled && api->log_is_enabled() != 0) ? 1 : 0;
+}
+
+static inline int s5_api_log_flush(const S5CoreApi *api) {
+    if (!s5_api_log_enabled(api))
+        return 0;
+    if (api->struct_size < (uint32_t)(offsetof(S5CoreApi, log_flush) + sizeof(api->log_flush)) || !api->log_flush)
+        return -1;
+    return api->log_flush();
+}
+
+#define S5_SYS_LOG_ENABLED(sys)  s5_sys_log_enabled((sys))
+#define S5_SYS_LOG(sys, msg) \
+    do { \
+        const S5SysSvc *_s5_sys_ = (sys); \
+        if (s5_sys_log_enabled(_s5_sys_) && _s5_sys_->log_str) \
+            _s5_sys_->log_str((msg)); \
+    } while (0)
+#define S5_SYS_LOG_BLOCK(sys, ...) \
+    do { \
+        const S5SysSvc *_s5_sys_ = (sys); \
+        if (s5_sys_log_enabled(_s5_sys_) && _s5_sys_->log_str) { __VA_ARGS__ } \
+    } while (0)
+#define S5_SYS_LOG_FLUSH(sys)    ((void)s5_sys_log_flush((sys)))
+
+#define S5_API_LOG_ENABLED(api)  s5_api_log_enabled((api))
+#define S5_API_LOG(api, msg) \
+    do { \
+        const S5CoreApi *_s5_api_ = (api); \
+        if (s5_api_log_enabled(_s5_api_) && _s5_api_->log_str) \
+            _s5_api_->log_str((msg)); \
+    } while (0)
+#define S5_API_LOG_BLOCK(api, ...) \
+    do { \
+        const S5CoreApi *_s5_api_ = (api); \
+        if (s5_api_log_enabled(_s5_api_) && _s5_api_->log_str) { __VA_ARGS__ } \
+    } while (0)
+#define S5_API_LOG_FLUSH(api)    ((void)s5_api_log_flush((api)))
 
 static inline int s5_plugin_bind_api(const S5PluginCtx *ctx, S5CoreApi *out) {
     if (!ctx || !out || ctx->abi_major != S5_PLUGIN_ABI_MAJOR || !ctx->query_service)
@@ -281,7 +348,7 @@ static inline int s5_plugin_bind_api(const S5PluginCtx *ctx, S5CoreApi *out) {
     const S5PhotoSvc *ph    = (const S5PhotoSvc *)ctx->query_service(S5_SVC_PHOTO, 1u);
     const S5NetSvc   *net   = (const S5NetSvc *)ctx->query_service(S5_SVC_NET, 1u);
     const S5BtSvc    *bt    = (const S5BtSvc *)ctx->query_service(S5_SVC_BT, 1u);
-    if (!sys || sys->struct_size < (uint32_t)sizeof(S5SysSvc) ||
+    if (!sys || sys->struct_size < (uint32_t)(offsetof(S5SysSvc, hw_cold_reboot) + sizeof(sys->hw_cold_reboot)) ||
         !hk  || hk->struct_size  < (uint32_t)sizeof(S5HookSvc))
         return -2;
 
@@ -289,6 +356,10 @@ static inline int s5_plugin_bind_api(const S5PluginCtx *ctx, S5CoreApi *out) {
     out->icache_sync_smp = sys->icache_sync_smp; out->yield_ms = sys->yield_ms;
     out->tick_ms = sys->tick_ms; out->log_str = sys->log_str; out->trace_push = sys->trace_push;
     out->fw_sha256 = sys->fw_sha256; out->hw_cold_reboot = sys->hw_cold_reboot;
+    if (sys->struct_size >= (uint32_t)(offsetof(S5SysSvc, log_flush) + sizeof(sys->log_flush))) {
+        out->log_is_enabled = sys->log_is_enabled;
+        out->log_flush      = sys->log_flush;
+    }
 
     out->hook_bl = hk->hook_bl; out->hook_inline = hk->hook_inline;
     out->hook_remove = hk->hook_remove; out->hook_active_count = hk->hook_active_count;

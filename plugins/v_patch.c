@@ -3,7 +3,7 @@
  * Architecture: 6 处 Hook + 零 Hook 0x067E6DD8 格式表直写 + 零 Hook VBV2/实时菜单同步
  *
  * Fuses Luminol's anchor-guarded MC801 V2.90 safety, zero-hook 0x067E6DD8 MOV format
- * jump-table direct RAM writes, instant live UI menu sync, A:\VPAT.LOG readback telemetry,
+ * jump-table direct RAM writes, instant live UI menu sync, unified A:\S5_DK.LOG telemetry,
  * and unified "视频解锁" Luminol tab (backwards-compatible with "v_patch" KV namespace)
  * with Round-4 real-HW verified 250M/265M HEVC rate-control + VBV2 boost (opt-in; defaults
  * conservatively to 200M 原厂), non-destructive NTSC + PAL menu append preserving 100% of
@@ -249,8 +249,6 @@ typedef struct __attribute__((aligned(64))) {
 
 _Static_assert(offsetof(VpPersistTables, prof_tbl) == 64u, "VpPersistTables prof_tbl must be 64B-aligned");
 _Static_assert(sizeof(VpPersistTables) <= 0x1000u, "VpPersistTables must fit inside 0x07201000..0x07201FFF");
-
-static char             s_log_buf[288];
 
 static const S5CoreApi *s_api              = 0;
 static int32_t          s_enabled          = 1;
@@ -954,54 +952,59 @@ static void vp_sync_all_ram_state(int force_stock) {
         vp_restore_rec_max_sec();
 }
 
-/* ========================= Diagnostic Readback Log (A:\VPAT.LOG) ========================= */
+/* ========================= Unified Diagnostic Readback Log (A:\S5_DK.LOG) ========================= */
 
 static void vp_write_log(void) {
-    if (!s_api || !s_api->file_write_all)
-        return;
-    uint32_t pos = 0u;
-    s_log_buf[0] = '\0';
+    S5_API_LOG_BLOCK(s_api, {
+        char line[160];
+        uint32_t pos = 0u;
+        line[0] = '\0';
 
-    s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), "VPAT anc=");
-    s5_str_append_u32(s_log_buf, &pos, sizeof(s_log_buf), s_anchors_ok);
-    s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), "/11 hk=");
-    s5_str_append_u32(s_log_buf, &pos, sizeof(s_log_buf), s_hooks_ok);
-    s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), "/6 fmt=");
-    s5_str_append_u32(s_log_buf, &pos, sizeof(s_log_buf), s_fmt_applied);
-    s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), "/13");
-    if (s_init_err == VP_INIT_ERR_ANCHOR)
-        s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), " err=ANCHOR");
-    else if (s_init_err == VP_INIT_ERR_PREFILL)
-        s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), " err=PREFILL");
-    else if (s_init_err == VP_INIT_ERR_HOOK)
-        s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), " err=HOOK");
+        s5_str_append(line, &pos, sizeof(line), "[v_patch] VPAT anc=");
+        s5_str_append_u32(line, &pos, sizeof(line), s_anchors_ok);
+        s5_str_append(line, &pos, sizeof(line), "/11 hk=");
+        s5_str_append_u32(line, &pos, sizeof(line), s_hooks_ok);
+        s5_str_append(line, &pos, sizeof(line), "/6 fmt=");
+        s5_str_append_u32(line, &pos, sizeof(line), s_fmt_applied);
+        s5_str_append(line, &pos, sizeof(line), "/13");
+        if (s_init_err == VP_INIT_ERR_ANCHOR)
+            s5_str_append(line, &pos, sizeof(line), " err=ANCHOR");
+        else if (s_init_err == VP_INIT_ERR_PREFILL)
+            s5_str_append(line, &pos, sizeof(line), " err=PREFILL");
+        else if (s_init_err == VP_INIT_ERR_HOOK)
+            s5_str_append(line, &pos, sizeof(line), " err=HOOK");
+        s5_str_append(line, &pos, sizeof(line), "\n");
+        s_api->log_str(line);
 
-    s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), "\nlive=");
-    s5_str_append(s_log_buf, &pos, sizeof(s_log_buf),
-                  (s_live_kind == VP_LIVE_NTSC) ? "NTSC" :
-                  (s_live_kind == VP_LIVE_PAL)  ? "PAL"  : "SKIP");
-    s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), "(");
-    s5_str_append_u32(s_log_buf, &pos, sizeof(s_log_buf), s_live_entries);
-    s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), ") br=");
-    s5_str_append_u32(s_log_buf, &pos, sizeof(s_log_buf), VP_BITRATE_MBPS[vp_eff_br_idx()]);
-    s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), "M vbv2=");
-    s5_str_append_u32(s_log_buf, &pos, sizeof(s_log_buf), s5_mmio_rd32(VP_S74C_VBV2_ADDR[0]));
-    s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), " fmtA9=");
-    s5_str_append_hex16(s_log_buf, &pos, sizeof(s_log_buf), (uint16_t)s5_mmio_rd32(0x067E7074u));
-    s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), " og=");
-    s5_str_append_u32(s_log_buf, &pos, sizeof(s_log_buf), s_og_en ? 1u : 0u);
-    s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), " ai=");
-    s5_str_append_u32(s_log_buf, &pos, sizeof(s_log_buf), s_alli_en ? 1u : 0u);
-    s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), " 3k=");
-    s5_str_append_u32(s_log_buf, &pos, sizeof(s_log_buf), (uint32_t)s_og3k_mode);
-    s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), "/");
-    s5_str_append_u32(s_log_buf, &pos, sizeof(s_log_buf), s_og3k_detours_on);
-    s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), " pb3=");
-    s5_str_append_u32(s_log_buf, &pos, sizeof(s_log_buf), s_og3k_pb3_applied);
-    s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), "\n");
+        pos = 0u;
+        line[0] = '\0';
+        s5_str_append(line, &pos, sizeof(line), "[v_patch] live=");
+        s5_str_append(line, &pos, sizeof(line),
+                      (s_live_kind == VP_LIVE_NTSC) ? "NTSC" :
+                      (s_live_kind == VP_LIVE_PAL)  ? "PAL"  : "SKIP");
+        s5_str_append(line, &pos, sizeof(line), "(");
+        s5_str_append_u32(line, &pos, sizeof(line), s_live_entries);
+        s5_str_append(line, &pos, sizeof(line), ") br=");
+        s5_str_append_u32(line, &pos, sizeof(line), VP_BITRATE_MBPS[vp_eff_br_idx()]);
+        s5_str_append(line, &pos, sizeof(line), "M vbv2=");
+        s5_str_append_u32(line, &pos, sizeof(line), s5_mmio_rd32(VP_S74C_VBV2_ADDR[0]));
+        s5_str_append(line, &pos, sizeof(line), " fmtA9=");
+        s5_str_append_hex16(line, &pos, sizeof(line), (uint16_t)s5_mmio_rd32(0x067E7074u));
+        s5_str_append(line, &pos, sizeof(line), " og=");
+        s5_str_append_u32(line, &pos, sizeof(line), s_og_en ? 1u : 0u);
+        s5_str_append(line, &pos, sizeof(line), " ai=");
+        s5_str_append_u32(line, &pos, sizeof(line), s_alli_en ? 1u : 0u);
+        s5_str_append(line, &pos, sizeof(line), " 3k=");
+        s5_str_append_u32(line, &pos, sizeof(line), (uint32_t)s_og3k_mode);
+        s5_str_append(line, &pos, sizeof(line), "/");
+        s5_str_append_u32(line, &pos, sizeof(line), s_og3k_detours_on);
+        s5_str_append(line, &pos, sizeof(line), " pb3=");
+        s5_str_append_u32(line, &pos, sizeof(line), s_og3k_pb3_applied);
+        s5_str_append(line, &pos, sizeof(line), "\n");
+        s_api->log_str(line);
 
-    if (s_api->file_write_all("A:\\VPAT.LOG", s_log_buf, pos) != 0)
-        (void)s_api->file_write_all("B:\\VPAT.LOG", s_log_buf, pos);
+        S5_API_LOG_FLUSH(s_api);
+    });
 }
 
 /* ========================= 6 Chained Dynamic Hook Callbacks ========================= */
@@ -1631,11 +1634,12 @@ static int vp_on_register(const S5PluginCtx *ctx) {
         }
     }
 
-    /* Defer normal-boot A:\VPAT.LOG SD write onto s5_sched (PRIO_LOW, saves ~35 ms at boot!);
-     * flush immediately only when anchor/hook verification failed so failure logs never drop. */
-    if (s_init_err != VP_INIT_OK || !api->sched_post_deferred ||
-        api->sched_post_deferred(0u, S5_SCHED_PRIO_LOW, vp_deferred_log_cb, 0) != 0) {
-        vp_write_log();
+    /* Defer normal-boot unified A:\S5_DK.LOG write onto s5_sched (PRIO_LOW) when Debug Log is ON */
+    if (S5_API_LOG_ENABLED(api)) {
+        if (s_init_err != VP_INIT_OK || !api->sched_post_deferred ||
+            api->sched_post_deferred(0u, S5_SCHED_PRIO_LOW, vp_deferred_log_cb, 0) != 0) {
+            vp_write_log();
+        }
     }
 
     S5UiHandle l1 = api->ui_add_l1_tab("视频解锁", FOURCC_VPAT);
@@ -1704,7 +1708,7 @@ static int vp_on_register(const S5PluginCtx *ctx) {
     }
 
     api->trace_push('V');
-    api->log_str("[v_patch] unified video unlock + 3K OpenGate (48/50/60p) + 5.9K VBV2 plugin ready\n");
+    S5_API_LOG(api, "[v_patch] unified video unlock + 3K OpenGate (48/50/60p) + 5.9K VBV2 plugin ready\n");
     return 0;
 }
 
