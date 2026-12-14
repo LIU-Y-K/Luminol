@@ -421,7 +421,7 @@ static int plg_load_one(uint8_t drive_idx, uint8_t slot_idx, const char *name,
         plg_set_all_owners(-1, 0);
     }
     rec->init_rc = rc;
-    {
+    S5_LOG_BLOCK({
         char pl[88];
         uint32_t p = 0u;
         s5_fmt_str(pl, &p, sizeof(pl), "[prof] ");
@@ -432,7 +432,7 @@ static int plg_load_one(uint8_t drive_idx, uint8_t slot_idx, const char *name,
         s5_fmt_u32(pl, &p, sizeof(pl), ms_init);
         s5_fmt_str(pl, &p, sizeof(pl), (rc == 0) ? " ok\n" : " err\n");
         s5_log_str(pl);
-    }
+    });
     if (rc != 0) {
         uint32_t removed_hooks = 0u;
         plg_release_all_owners((int32_t)slot_idx, &removed_hooks);
@@ -550,7 +550,7 @@ int s5_plugin_mgr_load_list(void) {
     uint32_t t_pr0 = s5_sys_tick_ms();
     (void)s5_kv_prune_disabled(enabled_ptrs, g_plugin_ledger.listed_count);
     uint32_t ms_prune = s5_sys_tick_ms() - t_pr0;
-    {
+    S5_LOG_BLOCK({
         char ll[72];
         uint32_t p = 0u;
         s5_fmt_str(ll, &p, sizeof(ll), "[prof] list rd=");
@@ -561,7 +561,7 @@ int s5_plugin_mgr_load_list(void) {
         s5_fmt_u32(ll, &p, sizeof(ll), g_plugin_ledger.listed_count);
         s5_fmt_str(ll, &p, sizeof(ll), "\n");
         s5_log_str(ll);
-    }
+    });
 
     /* Pass 2: Load, relocate, verify, and initialize each listed plugin in exact LIST.TXT order */
     plg_reset_arenas();
