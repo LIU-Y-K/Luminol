@@ -387,6 +387,10 @@ int        s5_ui_cfg_load_owner(int32_t owner_slot);
 int        s5_ui_cfg_save(void);
 void       s5_ui_reset_defaults(void);
 void       s5_ui_refresh_system_pages(void);
+void       s5_ui_request_system_refresh(void);
+void       s5_ui_process_pending_ops(void);
+void       s5_ui_flush_pre_poweroff(void);
+int        s5_ui_is_mutating(void);
 
 /* Renderer entrypoints (implemented in s5_ui_render.c) */
 void       s5_ui_ensure_cjk_font(void);
@@ -405,6 +409,7 @@ void        s5_ui_get_nav_view(uint32_t *out_cursor, uint32_t *out_scroll_top,
 void        s5_ui_get_rail_view(S5UiRailView *out_view);
 uint32_t    s5_ui_collect_visible_items(S5UiHandle page, S5UiHandle *out_ids, uint32_t max_ids);
 const S5UiItemSpec *s5_ui_get_item_spec(S5UiHandle item);
+int         s5_ui_get_item_spec_copy(S5UiHandle item, S5UiItemSpec *out_spec);
 void        s5_ui_format_item_value(S5UiHandle item, char *buf, uint32_t max_len, int *out_is_active);
 const char           *s5_ui_get_active_toast(void);
 int                   s5_ui_snapshot_toast(char *out_buf, uint32_t max_len);

@@ -256,6 +256,7 @@ static void core_pre_power_off_flush(void) {
     if (__sync_lock_test_and_set(&s_pre_poff_done, 1u) != 0u)
         return;
     s5_devlink_flush_pre_poweroff();
+    s5_ui_flush_pre_poweroff();
     if (g_kv_state.initialized && g_kv_state.dirty)
         (void)s5_kv_flush();
     s5_net_prepare_shutdown();
@@ -354,6 +355,7 @@ static void core_cold_reboot(void) {
     if (__sync_lock_test_and_set(&s_powering_off, 1u) != 0u) return;
     S5_LOG("[core] cold_reboot requested\n");
     (void)s5_ui_cfg_save();
+    s5_ui_flush_pre_poweroff();
     (void)s5_kv_flush();
     s5_devlink_flush_pre_poweroff();
     s5_net_prepare_shutdown();

@@ -566,7 +566,7 @@ static void test_ui_framework(void) {
     assert(s5_ui_register_item(S5_UI_PAGE_ROOT, &it_p2) >= 0);
     assert(s5_ui_register_item(S5_UI_PAGE_ROOT, &it_p3) >= 0);
 
-    s5_ui_finalize_boot(); /* Slot 0 has 8 items; built-in "全局设置" is its own L1 tab with L2 "插件列表"+"配置管理" */
+    s5_ui_finalize_boot(); /* Slot 0 has 8 items; built-in "全局设置" is its own L1 tab with L2 "插件管理"+"配置管理" */
     assert(s5_ui_collect_visible_items(S5_UI_PAGE_ROOT, 0, S5_UI_MAX_ITEMS) == 8u);
 
     /* 2. Dynamic is_visible() hiding & runtime unregister */
@@ -625,7 +625,7 @@ static void test_ui_framework(void) {
     assert(s5_ui_handle_key(S5_UI_KEY_Q_MENU) == 1); /* cancel -> -1 */
     assert(s5_ui_is_dialog_open() == 0 && m_dlg_res == -1);
 
-    /* 3c. Left Vertical Rails: LIST -> LEFT (L1) -> DOWN ("全局设置") -> RIGHT (L2 "插件列表") -> RIGHT (LIST) -> SET (Detail Dialog) */
+    /* 3c. Left Vertical Rails: LIST -> LEFT (L1) -> DOWN ("全局设置") -> RIGHT (L2 "插件管理") -> RIGHT (LIST) -> DISP (Detail Dialog) + DIAL reorder */
     S5UiRailView rv;
     assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* LIST -> L1 ("插件功能", no L2) */
     s5_ui_get_rail_view(&rv);
@@ -634,13 +634,13 @@ static void test_ui_framework(void) {
     s5_ui_get_rail_view(&rv);
     assert(rv.l1_sel == 1u && rv.has_l2 == 1u && rv.l2_count == 3u);
     assert(strcmp(s5_ui_get_page_title(rv.active_l1), "全局设置") == 0);
-    assert(strcmp(s5_ui_get_page_title(rv.active_l2), "插件列表") == 0);
+    assert(strcmp(s5_ui_get_page_title(rv.active_l2), "插件管理") == 0);
     assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* L1 -> L2 */
     s5_ui_get_rail_view(&rv);
     assert(rv.focus_zone == S5_UI_FOCUS_L2);
     assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* L2 -> LIST (2 plugins!) */
     assert(s5_ui_collect_visible_items(s5_ui_get_current_page(), 0, S5_UI_MAX_ITEMS) == 2u);
-    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);   /* open lut17.s5p detail modal dialog */
+    assert(s5_ui_handle_key(S5_UI_KEY_DISP) == 1);  /* DISP opens lut17.s5p detail modal dialog */
     assert(s5_ui_is_dialog_open() == 1);
     assert(strcmp(s5_ui_get_active_dialog()->title, "lut17.s5p") == 0);
     assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);   /* dismiss detail dialog */
@@ -1320,6 +1320,53 @@ int s5_plugin_unload(const char *name) {
 }
 
 uint32_t s5_plugin_arena_free_bytes(void) { return 524288u; }
+
+uint32_t s5_plugin_catalog_count(void) {
+    return g_plugin_ledger.listed_count;
+}
+
+int s5_plugin_catalog_get(uint32_t idx, S5PluginCatalogEntry *out_entry) {
+    if (!out_entry || idx >= g_plugin_ledger.listed_count) return S5_ERR_INVAL;
+    memset(out_entry, 0, sizeof(*out_entry));
+    strncpy(out_entry->name, g_plugin_ledger.records[idx].name, S5_PLUGIN_NAME_MAX - 1u);
+    out_entry->enabled = (g_plugin_ledger.records[idx].status == S5_PLG_OK) ? 1u : 0u;
+    out_entry->in_list_txt = 1u;
+    out_entry->ledger_slot = (int8_t)idx;
+    return S5_OK;
+}
+
+int s5_plugin_catalog_find(const char *name) {
+    if (!name) return -1;
+    for (uint32_t i = 0u; i < g_plugin_ledger.listed_count; ++i) {
+        if (strcmp(g_plugin_ledger.records[i].name, name) == 0) return (int)i;
+    }
+    return -1;
+}
+
+uint32_t s5_plugin_catalog_snapshot(S5PluginCatalogEntry *out_buf, uint32_t max_entries) {
+    uint32_t cnt = g_plugin_ledger.listed_count;
+    if (cnt > max_entries) cnt = max_entries;
+    for (uint32_t i = 0u; i < cnt; ++i)
+        (void)s5_plugin_catalog_get(i, &out_buf[i]);
+    return cnt;
+}
+
+int s5_plugin_catalog_scan_sd(void) { return 0; }
+int s5_plugin_list_save(void) { return S5_OK; }
+void s5_plugin_list_wait_idle(void) {}
+int s5_plugin_catalog_set_enabled(const char *name, int enable) {
+    (void)enable;
+    return s5_plugin_catalog_find(name);
+}
+int s5_plugin_catalog_move(const char *name, int delta) {
+    int ci = s5_plugin_catalog_find(name);
+    if (ci < 0) return S5_ERR_INVAL;
+    uint32_t idx = (uint32_t)ci;
+    if ((delta < 0 && idx == 0u) || (delta > 0 && idx + 1u >= g_plugin_ledger.listed_count))
+        return S5_ERR_INVAL;
+    return (int)((delta < 0) ? (idx - 1u) : (idx + 1u));
+}
+int s5_plugin_catalog_needs_reboot(void) { return 0; }
 
 static S5PtpHdr v_ptp_cmd;
 static S5PtpHdr v_ptp_resp;
