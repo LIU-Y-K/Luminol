@@ -634,9 +634,9 @@ int main(void) {
     assert(strstr(saved_list, "\nact1.s5p\n") != NULL && strstr(saved_list, "\nact2.s5p\n") != NULL);
 
     /* Enable 22 more plugins to reach 24 cap, then 25th MUST return S5_ERR_BUSY! */
-    for (int i = 0; i < 22; ++i) {
-        char nm[16];
-        snprintf(nm, sizeof(nm), "dis%02d.s5p", i);
+    for (unsigned i = 0u; i < 22u; ++i) {
+        char nm[32];
+        snprintf(nm, sizeof(nm), "dis%02u.s5p", i);
         assert(s5_plugin_catalog_set_enabled(nm, 1) >= 0);
     }
     assert(s5_plugin_catalog_set_enabled("dis22.s5p", 1) == S5_ERR_BUSY);
