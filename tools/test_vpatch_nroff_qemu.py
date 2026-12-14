@@ -29,7 +29,17 @@ PROG_BASE = 0x06280000
 DATA_ROM_VA = 0x070879B8
 DATA_RAM_VA = 0x08A67000
 DATA_LEN = 0x00054FA4
-DIAG_MAGIC = 0x3146524E
+
+MODEL_VA = 0x0647F5DC
+ADDR_OSD_MOVIE_REC = 0x0B3939D8
+VA_GUI_SCREEN_ID = 0x08A9288C
+VA_GUI_LV_ACTIVE = 0x08A928B4
+VA_GUI_DISP_EN = 0x08AA0F96
+VA_GUI_DISP_SUPP = 0x08AA0FF8
+VA_UI_MODE_REC = 0x08AA1110
+VA_UI_MODE_BUSY = 0x08AA1120
+VA_LV_DISP_MODE = 0x08AA0CA7
+GUI_SCREEN_LIVEVIEW = 0x1001
 
 SITES = [
     (0x06514FBC, [0xD006], [0xE006]),
@@ -65,6 +75,11 @@ def assert_patched(g: vq.GDB, label: str) -> None:
         assert got == patch, f"{label}: site {idx} @0x{va:08X} is {got}, expected patch {patch}"
 
 
+def kv_dirty_flag(g: vq.GDB, va: int) -> int:
+    raw = g.rmem(va, 40)
+    return raw[7]
+
+
 def kv_entry_count(g: vq.GDB, va: int) -> int:
     raw = g.rmem(va, 40)
     return struct.unpack_from("<I", raw, 16)[0]
@@ -73,6 +88,22 @@ def kv_entry_count(g: vq.GDB, va: int) -> int:
 def kv_flush_count(g: vq.GDB, va: int) -> int:
     raw = g.rmem(va, 40)
     return struct.unpack_from("<I", raw, 28)[0]
+
+
+def set_live_view_state(g: vq.GDB, active: bool) -> None:
+    if active:
+        g.wmem(VA_GUI_SCREEN_ID, struct.pack("<H", GUI_SCREEN_LIVEVIEW))
+        g.wmem(VA_GUI_LV_ACTIVE, struct.pack("<I", 1))
+        g.wmem(VA_GUI_DISP_EN, b"\x01")
+        g.wmem(VA_GUI_DISP_SUPP, struct.pack("<I", 0))
+        g.wmem(VA_UI_MODE_REC, struct.pack("<I", 1))
+        g.wmem(VA_UI_MODE_BUSY, struct.pack("<I", 0))
+        g.wmem(VA_LV_DISP_MODE, b"\x00")
+    else:
+        g.wmem(VA_GUI_SCREEN_ID, struct.pack("<H", 0))
+        g.wmem(VA_GUI_LV_ACTIVE, struct.pack("<I", 0))
+        g.wmem(VA_GUI_DISP_EN, b"\x00")
+        g.wmem(VA_UI_MODE_REC, struct.pack("<I", 0))
 
 
 def setup_box(qb: vq.QemuBox, vsd: dict[str, bytes]):
@@ -157,21 +188,27 @@ def main() -> None:
             assert_stock(g, "merged boot default OFF")
             print("[PASS] 1. Merged v_patch boot: nroff default OFF, 12/12 stock")
 
-            # on_config_ready() completes the boot; a later user toggle persists
-            # the request, and the next boot applies it.
+            # on_config_ready() completes the boot; a later user toggle stages
+            # the request in RAM KV (dirty=1, 0 synchronous SD flush in uiTSK),
+            # and the next boot applies it.
             vq.run_thumb(g, ready_va, RET_TRAP, {RET_TRAP}, h, r0=0, lr=RET_TRAP)
             assert g.rmem(ready_flag_va, 1) == b"\x01"
             assert_stock(g, "merged config ready disabled")
             kv_before = kv_entry_count(g, kv_state_addr)
+            flush_before = kv_flush_count(g, kv_state_addr)
             vq.run_thumb(g, set_en_va, RET_TRAP, {RET_TRAP}, h, r0=0, r1=1, lr=RET_TRAP)
             kv_after = kv_entry_count(g, kv_state_addr)
             assert kv_after > kv_before, (
-                f"merged nroff toggle did not persist to KV: {kv_before} -> {kv_after}"
+                f"merged nroff toggle did not stage to KV: {kv_before} -> {kv_after}"
+            )
+            assert kv_dirty_flag(g, kv_state_addr) == 1, "merged nroff toggle did not mark KV dirty"
+            assert kv_flush_count(g, kv_state_addr) == flush_before, (
+                "merged nroff toggle synchronously flushed 48 KiB KV to SD inside UI callback"
             )
             vq.run_thumb(g, ready_va, RET_TRAP, {RET_TRAP}, h, r0=0, lr=RET_TRAP)
             assert g.rmem(applied_va, 1) == b"\x01"
             assert_patched(g, "merged enabled")
-            print("[PASS] 2. Merged nroff enabled: exact 12-halfword patch applied")
+            print("[PASS] 2. Merged nroff enabled: RAM KV staged (no sync SD flush), exact 12-halfword patch applied")
 
             # Disable + boot-time restore hook.
             vq.run_thumb(g, set_en_va, RET_TRAP, {RET_TRAP}, h, r0=0, r1=0, lr=RET_TRAP)
@@ -191,35 +228,87 @@ def main() -> None:
             print("[PASS] 4. Merged nroff anchor mismatch: fail-closed, 0 writes")
             g.wmem(SITES[0][0], struct.pack("<H", SITES[0][1][0]))
 
-            # Re-apply, then verify a hot-unload while the Luminol panel is open
-            # skips the restore; closing it allows the next unload to restore.
-            vq.run_thumb(g, set_en_va, RET_TRAP, {RET_TRAP}, h, r0=0, r1=1, lr=RET_TRAP)
+            # Wrong model fail-closed: corrupt "MC801\0", enable, no write anywhere.
+            orig_model = g.rmem(MODEL_VA, 6)
+            g.wmem(MODEL_VA, b"MC999\x00")
             vq.run_thumb(g, ready_va, RET_TRAP, {RET_TRAP}, h, r0=0, lr=RET_TRAP)
-            assert_patched(g, "re-apply before panel-open unload")
+            assert_stock(g, "wrong model fail-closed")
+            g.wmem(MODEL_VA, orig_model)
+            print("[PASS] 5. Wrong model string: fail-closed, 0 writes")
+
+            # Recording lock (0x0B3939D8 = 1): blocks set_enabled, on_config_ready,
+            # and restore(UNLOAD & POWER_OFF).
+            g.wmem(ADDR_OSD_MOVIE_REC, b"\x01")
+            vq.run_thumb(g, ready_va, RET_TRAP, {RET_TRAP}, h, r0=0, lr=RET_TRAP)
+            assert_stock(g, "recording blocks apply in on_config_ready")
+            en_va = base + plg["s_nroff_enabled"]
+            vq.run_thumb(g, set_en_va, RET_TRAP, {RET_TRAP}, h, r0=0, r1=0, lr=RET_TRAP)
+            assert struct.unpack("<i", g.rmem(en_va, 4))[0] == 1, "recording did not block set_enabled"
+            g.wmem(ADDR_OSD_MOVIE_REC, b"\x00")
+            # Apply outside recording, then verify recording blocks restore (UNLOAD & POWER_OFF).
+            vq.run_thumb(g, ready_va, RET_TRAP, {RET_TRAP}, h, r0=0, lr=RET_TRAP)
+            assert_patched(g, "apply outside recording")
+            g.wmem(ADDR_OSD_MOVIE_REC, b"\x01")
+            vq.run_thumb(g, restore_va, RET_TRAP, {RET_TRAP}, h, r0=0, lr=RET_TRAP)
+            assert_patched(g, "recording blocks UNLOAD restore")
+            vq.run_thumb(g, restore_va, RET_TRAP, {RET_TRAP}, h, r0=1, lr=RET_TRAP)
+            assert_patched(g, "recording blocks POWER_OFF restore")
+            g.wmem(ADDR_OSD_MOVIE_REC, b"\x00")
+            print("[PASS] 6. Recording active: blocks set_enabled, on_config_ready & UNLOAD/POWER_OFF restore")
+
+            # DevLink hot-reload / runtime gate: while Luminol panel is open or Live View
+            # is active, BOTH restore(UNLOAD) and on_config_ready() skip code writes while
+            # keeping s_nroff_applied synced to live RAM.
+            vq.run_thumb(g, set_en_va, RET_TRAP, {RET_TRAP}, h, r0=0, r1=0, lr=RET_TRAP)
             g.wmem(ui_state_addr + 4, b"\x01")  # g_ui_state.visible
             vq.run_thumb(g, restore_va, RET_TRAP, {RET_TRAP}, h, r0=0, lr=RET_TRAP)
             assert_patched(g, "panel-open unload skip")
+            g.wmem(applied_va, b"\x00")
+            vq.run_thumb(g, ready_va, RET_TRAP, {RET_TRAP}, h, r0=0, lr=RET_TRAP)
+            assert_patched(g, "panel-open hot-reload on_config_ready skip")
+            assert g.rmem(applied_va, 1) == b"\x01", "on_config_ready did not sync s_nroff_applied on skip"
             g.wmem(ui_state_addr + 4, b"\x00")
+            set_live_view_state(g, True)
+            vq.run_thumb(g, restore_va, RET_TRAP, {RET_TRAP}, h, r0=0, lr=RET_TRAP)
+            assert_patched(g, "Live View unload skip")
+            vq.run_thumb(g, ready_va, RET_TRAP, {RET_TRAP}, h, r0=0, lr=RET_TRAP)
+            assert_patched(g, "Live View hot-reload on_config_ready skip")
+            print("[PASS] 7. Panel-open & Live View gates block both UNLOAD and hot-reload on_config_ready")
+
+            # S5_DEINIT_POWER_OFF (r0=1) restores 12/12 stock even if Live View flags are still set.
+            vq.run_thumb(g, restore_va, RET_TRAP, {RET_TRAP}, h, r0=1, lr=RET_TRAP)
+            assert g.rmem(applied_va, 1) == b"\x00"
+            assert_stock(g, "POWER_OFF restore while LV flags set")
+            set_live_view_state(g, False)
+            print("[PASS] 8. S5_DEINIT_POWER_OFF restores 12/12 stock cleanly")
+
+            # Re-apply outside Live View, then verify clean UNLOAD restore once panel & LV are closed.
+            vq.run_thumb(g, set_en_va, RET_TRAP, {RET_TRAP}, h, r0=0, r1=1, lr=RET_TRAP)
+            vq.run_thumb(g, ready_va, RET_TRAP, {RET_TRAP}, h, r0=0, lr=RET_TRAP)
+            assert_patched(g, "re-apply before clean UNLOAD")
             vq.run_thumb(g, restore_va, RET_TRAP, {RET_TRAP}, h, r0=0, lr=RET_TRAP)
             assert g.rmem(applied_va, 1) == b"\x00"
-            assert_stock(g, "restore after closing panel")
-            print("[PASS] 5. Panel-open unload skip, then restore after close")
+            assert_stock(g, "clean UNLOAD restore")
+            print("[PASS] 9. Clean UNLOAD restore succeeds when panel & Live View closed")
 
-            # Boot-replay set_val (s_nroff_ready=0) must not write/flush the KV
+            # Boot-replay set_val (s_nroff_ready=0) must not write/dirty/flush the KV
             # store: s5_ui_finalize_boot() calls set_val() before on_config_ready().
             g.wmem(ready_flag_va, struct.pack("<i", 0))
             vq.run_thumb(g, set_en_va, RET_TRAP, {RET_TRAP}, h, r0=0, r1=0, lr=RET_TRAP)
+            g.wmem(kv_state_addr + 7, b"\x00")  # clear g_kv_state.dirty
             flush0 = kv_flush_count(g, kv_state_addr)
             entries0 = kv_entry_count(g, kv_state_addr)
             vq.run_thumb(g, set_en_va, RET_TRAP, {RET_TRAP}, h, r0=0, r1=1, lr=RET_TRAP)
+            assert kv_dirty_flag(g, kv_state_addr) == 0, \
+                "boot-replay set_val dirtied the KV store"
             assert kv_flush_count(g, kv_state_addr) == flush0, \
                 "boot-replay set_val flushed the KV wire image to SD"
             assert kv_entry_count(g, kv_state_addr) == entries0, \
                 "boot-replay set_val wrote a KV entry"
             g.wmem(ready_flag_va, struct.pack("<i", 1))
-            print("[PASS] 6. Boot-replay set_val makes no KV write/flush")
+            print("[PASS] 10. Boot-replay set_val makes no KV write/dirty/flush")
 
-    print("ALL 6 MERGED V_PATCH+NROFF QEMU TESTS PASSED!")
+    print("ALL 10 MERGED V_PATCH+NROFF QEMU TESTS PASSED!")
 
 
 if __name__ == "__main__":

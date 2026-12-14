@@ -1579,31 +1579,44 @@ static int32_t vp_nroff_get_enabled(void *ctx) {
     return s_nroff_enabled;
 }
 
-/* Persist the boot request immediately. UI_FLAG_PERSIST alone only saves when
- * the menu closes; powering off from inside the menu would otherwise lose it. */
-static void vp_nroff_persist_enabled(int32_t v) {
-    if (!s_api || !s_api->kv_set_i32 || s_nroff_kv == S5_KV_INVALID_HANDLE)
-        return;
-    if (s_api->kv_set_i32(s_nroff_kv, "_ui.9", v) == S5_KV_OK && s_api->kv_flush)
-        (void)s_api->kv_flush();
+/* Stage the boot request into RAM KV immediately without synchronous SD I/O.
+ * UI_FLAG_PERSIST alone only copies into KV when the menu closes; staging via
+ * kv_set_i32() marks g_kv_state.dirty=1 so core_pre_power_off_flush() still
+ * flushes it on normal power-off from inside the menu, without blocking uiTSK
+ * on a 48 KiB SD write or flushing mid-loop during s5_ui_reset_defaults(). */
+static int vp_nroff_persist_enabled(int32_t v) {
+    if (!s_api || !s_api->kv_set_i32)
+        return 0;
+    if (s_nroff_kv == S5_KV_INVALID_HANDLE && s_api->kv_open_self)
+        s_nroff_kv = s_api->kv_open_self();
+    if (s_nroff_kv == S5_KV_INVALID_HANDLE)
+        return 0;
+    return (s_api->kv_set_i32(s_nroff_kv, "_ui.9", v) == S5_KV_OK) ? 1 : 0;
 }
 
 /* s5_ui_finalize_boot() replays every PERSIST item through set_val() before
- * on_config_ready(). Persisting there would write a 48 KiB KV wire image to SD
- * during the boot path, before the UI is live, so only real user interaction
- * (s_nroff_ready != 0) may flush. */
+ * on_config_ready(). Staging there is unnecessary during boot replay, so only
+ * real user interaction (s_nroff_ready != 0) writes to KV. */
 static void vp_nroff_set_enabled(void *ctx, int32_t v) {
     (void)ctx;
     int32_t nv = (v != 0) ? 1 : 0;
+    if (s_nroff_ready && vp_is_recording()) {
+        if (s_api && s_api->ui_is_open && s_api->ui_is_open() && s_api->ui_toast)
+            s_api->ui_toast("录制中禁止修改，请先停止录制", 1800u);
+        return;
+    }
     if (nv == s_nroff_enabled)
         return;
     s_nroff_enabled = nv;
+    int staged = 1;
     if (s_nroff_ready)
-        vp_nroff_persist_enabled(nv);
+        staged = vp_nroff_persist_enabled(nv);
     if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
         s_api->ui_invalidate();
         if (s_api->ui_toast) {
-            if (nv)
+            if (!staged)
+                s_api->ui_toast("配置暂存失败，请退出菜单保存", 1800u);
+            else if (nv)
                 s_api->ui_toast("已开启：重启相机后生效", 1800u);
             else
                 s_api->ui_toast("已关闭：重启相机后恢复原厂", 1800u);
@@ -1643,6 +1656,22 @@ static void vp_nroff_prepare_ctx(void) {
     s_nroff_core.bad_site = 0xFFFFFFFFu;
 }
 
+/* Fail-closed runtime gate for live code-page mutation (used by both
+ * on_config_ready() for DevLink hot-reload / SD hot-insert and on_deinit(UNLOAD)).
+ * Never rewrite the 6 video-pipeline sites while recording, in Live View, with
+ * the Luminol panel overlay open, or when screen/UI state APIs are unavailable. */
+static int vp_nroff_runtime_blocked(void) {
+    if (!s_api)
+        return 1;
+    if (vp_is_recording())
+        return 1;
+    if (!s_api->is_live_shooting_view || s_api->is_live_shooting_view())
+        return 1;
+    if (!s_api->ui_is_open || s_api->ui_is_open())
+        return 1;
+    return 0;
+}
+
 static void vp_nroff_apply_or_restore(void) {
     if (!s_api || !s_api->dcache_clean_inv || !s_api->icache_sync_smp) {
         s_nroff_core.rc = NROF_CORE_RC_WRITE_FAIL;
@@ -1654,6 +1683,12 @@ static void vp_nroff_apply_or_restore(void) {
         return;
     }
     if (!nrof_core_check(&s_nroff_core))
+        return;
+
+    /* Reflect live RAM state even if a runtime gate blocks code mutation below
+     * (e.g. DevLink hot-reload while Live View, Luminol panel, or recording is active). */
+    s_nroff_applied = nrof_core_any_patched() ? 1u : 0u;
+    if (vp_nroff_runtime_blocked())
         return;
 
     if (s_nroff_enabled) {
@@ -1683,12 +1718,12 @@ static void vp_nroff_restore(s5_deinit_reason_t reason) {
         return;
     /* A DevLink hot-unload can run while Live View is active, including the
      * Luminol panel overlay (the firmware pipeline keeps running behind it).
-     * Do not rewrite video code there; the next boot restores stock. */
-    if (reason == S5_DEINIT_UNLOAD) {
-        if (s_api->is_live_shooting_view && s_api->is_live_shooting_view())
-            return;
-        if (s_api->ui_is_open && s_api->ui_is_open())
-            return;
+     * Fail closed if screen/UI state APIs are missing; the next boot restores stock. */
+    if (reason == S5_DEINIT_UNLOAD && vp_nroff_runtime_blocked())
+        return;
+    if (!s_api->dcache_clean_inv || !s_api->icache_sync_smp) {
+        s_nroff_core.rc = NROF_CORE_RC_WRITE_FAIL;
+        return;
     }
     vp_nroff_prepare_ctx();
     if (!nrof_core_model_ok() || !nrof_core_check(&s_nroff_core))
@@ -1721,6 +1756,7 @@ static int vp_on_register(const S5PluginCtx *ctx) {
     s_nroff_enabled    = 0;
     s_nroff_applied    = 0u;
     s_nroff_ready      = 0;
+    s_nroff_kv         = S5_KV_INVALID_HANDLE;
     s_nroff_core.dcache_clean_inv = 0;
     s_nroff_core.icache_sync_smp = 0;
     s_nroff_core.bad_site = 0xFFFFFFFFu;

@@ -43,14 +43,37 @@ static const NrofCoreSite g_nrof_core_sites[] = {
 #define NROF_CORE_SITE_COUNT (sizeof(g_nrof_core_sites) / sizeof(g_nrof_core_sites[0]))
 
 typedef struct {
-    /* Required for safe code-page writes. Standalone nroff fills these from
-     * S5SysSvc; a merged v_patch can fill them from S5CoreApi. */
+    /* Required for safe code-page writes; filled from S5CoreApi by v_patch.s5p. */
     void     (*dcache_clean_inv)(uint32_t addr, uint32_t bytes);
     void     (*icache_sync_smp)(uint32_t addr, uint32_t bytes);
     uint32_t bad_site;
     uint32_t rc;
 } NrofCoreCtx;
 
+#ifdef S5_HOST_TEST
+extern uint16_t nrof_host_rd16(uint32_t va);
+extern void     nrof_host_wr16(uint32_t va, uint16_t val);
+
+static inline uint16_t nrof_core_rd16(uint32_t va) {
+    return nrof_host_rd16(va & 0x7FFFFFFFu);
+}
+
+static inline void nrof_core_barrier(void) {
+    __asm__ volatile("" ::: "memory");
+}
+
+static inline void nrof_core_write_u16(const NrofCoreCtx *c, uint32_t va, uint16_t val) {
+    uint32_t lo = va & 0x7FFFFFFFu;
+    uint32_t hi = va | 0x80000000u;
+
+    nrof_host_wr16(lo, val);
+    if (c && c->dcache_clean_inv)
+        c->dcache_clean_inv(lo, 2u);
+    nrof_host_wr16(hi, val);
+    if (c && c->icache_sync_smp)
+        c->icache_sync_smp(lo, 2u);
+}
+#else
 static inline uint16_t nrof_core_rd16(uint32_t va) {
     return *(const volatile uint16_t *)(uintptr_t)(va & 0x7FFFFFFFu);
 }
@@ -72,6 +95,7 @@ static inline void nrof_core_write_u16(const NrofCoreCtx *c, uint32_t va, uint16
     if (c && c->icache_sync_smp)
         c->icache_sync_smp(lo, 2u);
 }
+#endif
 
 /* "MC801" is only the family gate; the 12 target halfwords are the V2.90
  * version fingerprint. A different MC801 build fails closed in

@@ -554,6 +554,14 @@ def main() -> None:
         timelapse_test_src, "-o", str(timelapse_exe),
     ], check=True)
     subprocess.run([str(timelapse_exe)], check=True)
+    nroff_test_src = str(DEVKIT_ROOT / "tests" / "test_nroff_core.c")
+    nroff_exe = build_dir / _exe("test_nroff_core")
+    subprocess.run([
+        "gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-DS5_HOST_TEST",
+        "-I", str(DEVKIT_ROOT / "plugins"),
+        nroff_test_src, "-o", str(nroff_exe),
+    ], check=True)
+    subprocess.run([str(nroff_exe)], check=True)
     if args.sanitize_host:
         print("\n--- [Gate 2+] Tier 1 Host-Native Unit Tests (ASan + UBSan) ---")
         host_san_exe = build_dir / _exe("host_mock_test_san")
@@ -590,6 +598,14 @@ def main() -> None:
             timelapse_test_src, "-o", str(timelapse_san_exe),
         ], check=True)
         subprocess.run([str(timelapse_san_exe)], check=True)
+        nroff_san_exe = build_dir / _exe("test_nroff_core_san")
+        subprocess.run([
+            "gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-fno-omit-frame-pointer",
+            "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-DS5_HOST_TEST",
+            "-I", str(DEVKIT_ROOT / "plugins"),
+            nroff_test_src, "-o", str(nroff_san_exe),
+        ], check=True)
+        subprocess.run([str(nroff_san_exe)], check=True)
 
     internal_base_fw = build_dir / "S5___V29_DEVKIT_BASE.bin"
     legacy_base_fw = out_dir / "S5___V29_DEVKIT_BASE.bin"

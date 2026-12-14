@@ -95,13 +95,13 @@ A:\MODS\v_patch.s5p
 
 `v_patch.c` 中的实现：
 
-- `on_register()`：只注册 UI 与状态，不写代码；从 KV 读取 `_ui.9`；
-- `on_config_ready()`：核对机型与 12 个半字，按开关应用或还原；
-- `on_deinit()`：录制中跳过；热卸载时若实时取景或 Luminol 面板打开则跳过；其余情况还原。
+- `on_register()`：只注册 UI 与状态，不写代码；`_ui.9` 由 Core 的 `s5_ui_finalize_boot()` → `s5_ui_cfg_load()` 在启动阶段回放；
+- `on_config_ready()`：核对机型与 12 个半字，并先同步真实 RAM 状态；在非录制、非实时取景且面板未打开时按开关应用或还原（保护 DevLink 热重载与 SD 热插拔不误改在途视频管线）；
+- `on_deinit()`：录制中跳过；热卸载（`S5_DEINIT_UNLOAD`）时若实时取景、Luminol 面板打开或状态服务缺失则 fail-closed 跳过；正常关机（`S5_DEINIT_POWER_OFF`）在非录制态纯 RAM 还原。
 
 补充约束：
 
-- 开机 KV 回放（`s5_ui_finalize_boot()` → `set_val()`）不会写 SD；只有 `on_config_ready()` 之后的真实用户操作才会持久化 `_ui.9`；
+- 开机 KV 回放（`s5_ui_finalize_boot()` → `set_val()`）不会写 KV/SD；`on_config_ready()` 之后的真实用户切换在非录制态下通过纯内存 `kv_set_i32()` 暂存 `_ui.9`（标脏 `g_kv_state.dirty`，由关闭菜单或关机前 `core_pre_power_off_flush()` 自动落盘），不阻塞 `uiTSK` 也不干扰「恢复默认设置」；
 - 应用失败会尽力回滚，避免本次开机停在半补丁状态；
 - 还原是否成功以实际半字状态为准，不只依赖内存标志。
 
@@ -121,7 +121,8 @@ plugins/
 
 ```text
 THIRD_PARTY_NOTICES.md          S5 Unlocker MIT 完整声明
-tools/test_vpatch_nroff_qemu.py 合并版专项 QEMU（6 项）
+tests/test_nroff_core.c         nroff_core.h Host 单测（含 ASan/UBSan）
+tools/test_vpatch_nroff_qemu.py 合并版专项 QEMU（10 项）
 tools/run_qemu_suite.py         注册 vpnroff 套件
 docs/user/plugins.md            第 2 节 v_patch 使用说明
 ```
@@ -131,11 +132,11 @@ docs/user/plugins.md            第 2 节 v_patch 使用说明
 ## 6. 安全边界
 
 - 只适用于 **DC-S5 / DC-S5D（MC801，V2.90）**；
-- 6 个地址都不在 `s5_redlines.h` 的 55 个保护区内；
+- 6 个地址都不在 `registry/s5_v29.json` 的 53 个保护区内；
 - 不碰 `20_osdover` / `0x0F000000..0x0F9FFFFF`；
 - 不写 NAND/EEPROM，不创建 `MC801e.upd`；
 - 任何未知半字 => 不写、报 `ANCHOR_BAD`；
-- 录制中不改代码；取景中热卸载不改代码；
+- 录制中不改代码且禁止切换开关；取景/面板打开/API 缺失时热重载与热卸载均 fail-closed 不改代码；
 - 默认关闭，不默认启用。
 
 ---
@@ -145,26 +146,20 @@ docs/user/plugins.md            第 2 节 v_patch 使用说明
 ```bash
 python3 tools/doctor.py
 python3 tools/check_docs.py
-python3 tools/build_devkit.py --mod-only
+python3 tools/build_devkit.py --mod-only --sanitize-host
 
 python3 tools/run_qemu_suite.py --only vpatch,vpnroff,allplg
 ```
 
-当前构建结果：
+静态与门禁要求：
 
-| 项目 | 值 |
+| 项目 | 基准 / 要求 |
 |---|---|
-| 产物 | `out/mods/v_patch.s5p` |
-| 大小 | 21,088 B |
-| SHA-256 | `9E0B04E1DC0077C7396714D05B97E44E289CA0F51089C5BA72594857D1CE15C1` |
-| payload / .bss | 19,264 B / 964 B |
-| 最大函数栈 | 64 B |
-| 构建门禁 | 5/5 PASS |
-| `vpatch` QEMU | 16/16 PASS |
-| `vpnroff` QEMU | 6/6 PASS |
-| `allplg` QEMU | 20/20 PASS |
-
-> `--sanitize-host` 在本机因缺少 libasan/libubsan 未跑。
+| 产物 | `out/mods/v_patch.s5p`（严格 8.3，约 21 KiB，随 GCC 版本略有波动） |
+| `.bss` / 最大函数栈 | `708 B`（`<= 64 KiB`）/ `184 B`（`<= 1,024 B`） |
+| ABI 与卫生 | `NEON-VFPv4 (softfp)`、Zero-ARM-BLX、0 未定义外部符号 |
+| Host 单测 | `tests/test_nroff_core.c`（Gate 2 + Gate 2+ ASan/UBSan） |
+| QEMU 回归 | `vpatch` + `vpnroff`（10 项）+ `allplg`（18 插件共载） |
 
 ---
 
