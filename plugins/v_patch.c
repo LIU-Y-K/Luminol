@@ -54,6 +54,7 @@
 #include <stddef.h>
 #include "s5_plugin_abi.h"
 #include "common/s5_common.h"
+#include "nroff_inc/nroff_core.h"
 
 #define FOURCC_VPAT                  0x54415056u /* "VPAT" */
 
@@ -255,6 +256,14 @@ static int32_t          s_enabled          = 1;
 static int32_t          s_br_idx           = VP_BR_200M; /* Conservative stock 200M default */
 static int32_t          s_og_en            = 1;
 static int32_t          s_alli_en          = 1;
+
+/* Optional merged video NR/sharpening switch (shared nroff_core table).
+ * Boot-time only; default OFF. It is independent of the video unlock state. */
+static int32_t          s_nroff_enabled    = 0;
+static uint8_t          s_nroff_applied    = 0u;
+static int32_t          s_nroff_ready      = 0; /* on_config_ready completed */
+static NrofCoreCtx      s_nroff_core;
+static S5KvHandle       s_nroff_kv         = S5_KV_INVALID_HANDLE;
 
 /* Active bitrate tier latched strictly outside recording (invariant during recording!) */
 static volatile uint32_t s_latched_br_idx  = VP_BR_200M;
@@ -1173,10 +1182,13 @@ static void vp_unhook_id(S5HookId *id) {
     }
 }
 
+static void vp_nroff_restore(s5_deinit_reason_t reason) __attribute__((noinline));
+
 static void vp_on_deinit_reason(s5_deinit_reason_t reason, int remove_hooks) {
     /* 1. Stop new work immediately */
     s_committed      = 0u;
     s_deinited       = 1u;
+    s_nroff_ready    = 0;
     s_latched_br_idx = (uint32_t)VP_BR_200M;
     s5_dmb_sy();
 
@@ -1241,6 +1253,10 @@ static void vp_on_deinit_reason(s5_deinit_reason_t reason, int remove_hooks) {
         vp_sync_live_menu(2);
         vp_restore_rec_max_sec();
     }
+
+    /* Merged nroff patch is independent of v_patch's own validity; restore it
+     * only after callbacks are drained, and never while recording. */
+    vp_nroff_restore(reason);
 
     /* 5. Clear trampoline pointers only once drained */
     if (s_active_cbs == 0u) {
@@ -1524,6 +1540,7 @@ static void vp_preload_persisted_cfg(void) {
     if (!s_api || !s_api->kv_open_self || !s_api->kv_get_i32)
         return;
     S5KvHandle h = s_api->kv_open_self();
+    s_nroff_kv = h;
     if (h == S5_KV_INVALID_HANDLE)
         return;
     int32_t v = 0;
@@ -1555,6 +1572,178 @@ static void vp_deferred_log_cb(void *ctx) {
 
 static S5CoreApi s_api_store;
 
+/* ========================= Merged nroff (boot-time only) ========================= */
+
+static int32_t vp_nroff_get_enabled(void *ctx) {
+    (void)ctx;
+    return s_nroff_enabled;
+}
+
+/* Stage the boot request into RAM KV immediately without synchronous SD I/O.
+ * UI_FLAG_PERSIST alone only copies into KV when the menu closes; staging via
+ * kv_set_i32() marks g_kv_state.dirty=1 so core_pre_power_off_flush() still
+ * flushes it on normal power-off from inside the menu, without blocking uiTSK
+ * on a 48 KiB SD write or flushing mid-loop during s5_ui_reset_defaults(). */
+static int vp_nroff_persist_enabled(int32_t v) {
+    if (!s_api || !s_api->kv_set_i32)
+        return 0;
+    if (s_nroff_kv == S5_KV_INVALID_HANDLE && s_api->kv_open_self)
+        s_nroff_kv = s_api->kv_open_self();
+    if (s_nroff_kv == S5_KV_INVALID_HANDLE)
+        return 0;
+    return (s_api->kv_set_i32(s_nroff_kv, "_ui.9", v) == S5_KV_OK) ? 1 : 0;
+}
+
+/* s5_ui_finalize_boot() replays every PERSIST item through set_val() before
+ * on_config_ready(). Staging there is unnecessary during boot replay, so only
+ * real user interaction (s_nroff_ready != 0) writes to KV. */
+static void vp_nroff_set_enabled(void *ctx, int32_t v) {
+    (void)ctx;
+    int32_t nv = (v != 0) ? 1 : 0;
+    if (s_nroff_ready && vp_is_recording()) {
+        if (s_api && s_api->ui_is_open && s_api->ui_is_open() && s_api->ui_toast)
+            s_api->ui_toast("录制中禁止修改，请先停止录制", 1800u);
+        return;
+    }
+    if (nv == s_nroff_enabled)
+        return;
+    s_nroff_enabled = nv;
+    int staged = 1;
+    if (s_nroff_ready)
+        staged = vp_nroff_persist_enabled(nv);
+    if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
+        s_api->ui_invalidate();
+        if (s_api->ui_toast) {
+            if (!staged)
+                s_api->ui_toast("配置暂存失败，请退出菜单保存", 1800u);
+            else if (nv)
+                s_api->ui_toast("已开启：重启相机后生效", 1800u);
+            else
+                s_api->ui_toast("已关闭：重启相机后恢复原厂", 1800u);
+        }
+    }
+}
+
+static void vp_nroff_fmt_status(void *ctx, char *buf, uint32_t max_len) {
+    (void)ctx;
+    uint32_t pos = 0u;
+    if (!buf || max_len < 4u)
+        return;
+    buf[0] = '\0';
+    uint32_t rc = s_nroff_core.rc;
+    if (rc == NROF_CORE_RC_MODEL_BAD || rc == NROF_CORE_RC_ANCHOR_BAD) {
+        s5_str_append(buf, &pos, max_len, "未生效：固件不匹配");
+    } else if (rc == NROF_CORE_RC_WRITE_FAIL) {
+        s5_str_append(buf, &pos, max_len, "写入失败，请重启检查");
+    } else if (s_nroff_applied) {
+        if (s_nroff_enabled)
+            s5_str_append(buf, &pos, max_len, "已生效（本次开机）");
+        else
+            s5_str_append(buf, &pos, max_len, "已生效（重启后恢复原厂）");
+    } else if (s_nroff_enabled) {
+        s5_str_append(buf, &pos, max_len, "等待重启后生效");
+    } else {
+        s5_str_append(buf, &pos, max_len, "关闭（原厂画质）");
+    }
+}
+
+static void vp_nroff_prepare_ctx(void) {
+    if (!s_api)
+        return;
+    s_nroff_core.dcache_clean_inv = s_api->dcache_clean_inv;
+    s_nroff_core.icache_sync_smp = s_api->icache_sync_smp;
+    s_nroff_core.rc = NROF_CORE_RC_OK;
+    s_nroff_core.bad_site = 0xFFFFFFFFu;
+}
+
+/* Fail-closed runtime gate for live code-page mutation (used by both
+ * on_config_ready() for DevLink hot-reload / SD hot-insert and on_deinit(UNLOAD)).
+ * Never rewrite the 6 video-pipeline sites while recording, in Live View, with
+ * the Luminol panel overlay open, or when screen/UI state APIs are unavailable. */
+static int vp_nroff_runtime_blocked(void) {
+    if (!s_api)
+        return 1;
+    if (vp_is_recording())
+        return 1;
+    if (!s_api->is_live_shooting_view || s_api->is_live_shooting_view())
+        return 1;
+    if (!s_api->ui_is_open || s_api->ui_is_open())
+        return 1;
+    return 0;
+}
+
+static void vp_nroff_apply_or_restore(void) {
+    if (!s_api || !s_api->dcache_clean_inv || !s_api->icache_sync_smp) {
+        s_nroff_core.rc = NROF_CORE_RC_WRITE_FAIL;
+        return;
+    }
+    vp_nroff_prepare_ctx();
+    if (!nrof_core_model_ok()) {
+        s_nroff_core.rc = NROF_CORE_RC_MODEL_BAD;
+        return;
+    }
+    if (!nrof_core_check(&s_nroff_core))
+        return;
+
+    /* Reflect live RAM state even if a runtime gate blocks code mutation below
+     * (e.g. DevLink hot-reload while Live View, Luminol panel, or recording is active). */
+    s_nroff_applied = nrof_core_any_patched() ? 1u : 0u;
+    if (vp_nroff_runtime_blocked())
+        return;
+
+    if (s_nroff_enabled) {
+        if (nrof_core_all_are(1))
+            s_nroff_applied = 1u;
+        else if (nrof_core_apply(&s_nroff_core))
+            s_nroff_applied = 1u;
+        else {
+            /* Best-effort rollback so this boot is not left half-patched. */
+            (void)nrof_core_restore(&s_nroff_core);
+            s_nroff_applied = nrof_core_any_patched() ? 1u : 0u;
+        }
+    } else {
+        if (nrof_core_all_are(0))
+            s_nroff_applied = 0u;
+        else if (nrof_core_restore(&s_nroff_core))
+            s_nroff_applied = 0u;
+        else
+            s_nroff_applied = nrof_core_any_patched() ? 1u : 0u;
+    }
+}
+
+static void vp_nroff_restore(s5_deinit_reason_t reason) {
+    if (!s_api)
+        return;
+    if (vp_is_recording())
+        return;
+    /* A DevLink hot-unload can run while Live View is active, including the
+     * Luminol panel overlay (the firmware pipeline keeps running behind it).
+     * Fail closed if screen/UI state APIs are missing; the next boot restores stock. */
+    if (reason == S5_DEINIT_UNLOAD && vp_nroff_runtime_blocked())
+        return;
+    if (!s_api->dcache_clean_inv || !s_api->icache_sync_smp) {
+        s_nroff_core.rc = NROF_CORE_RC_WRITE_FAIL;
+        return;
+    }
+    vp_nroff_prepare_ctx();
+    if (!nrof_core_model_ok() || !nrof_core_check(&s_nroff_core))
+        return;
+    if (!nrof_core_any_patched()) {
+        s_nroff_applied = 0u;
+        return;
+    }
+    if (nrof_core_restore(&s_nroff_core))
+        s_nroff_applied = 0u;
+    else
+        s_nroff_applied = nrof_core_any_patched() ? 1u : 0u;
+}
+
+static void vp_on_config_ready(const S5PluginCtx *ctx) {
+    (void)ctx;
+    s_nroff_ready = 1;
+    vp_nroff_apply_or_restore();
+}
+
 static int vp_on_register(const S5PluginCtx *ctx) {
     if (s5_plugin_bind_api(ctx, &s_api_store) != 0)
         return -1;
@@ -1564,6 +1753,14 @@ static int vp_on_register(const S5PluginCtx *ctx) {
     s_br_idx           = VP_BR_200M; /* Conservative stock 200M default */
     s_og_en            = 1;
     s_alli_en          = 1;
+    s_nroff_enabled    = 0;
+    s_nroff_applied    = 0u;
+    s_nroff_ready      = 0;
+    s_nroff_kv         = S5_KV_INVALID_HANDLE;
+    s_nroff_core.dcache_clean_inv = 0;
+    s_nroff_core.icache_sync_smp = 0;
+    s_nroff_core.bad_site = 0xFFFFFFFFu;
+    s_nroff_core.rc = NROF_CORE_RC_OK;
     s_og3k_mode        = VP_OG3K_OFF; /* Conservative opt-in default */
     s_latched_br_idx   = (uint32_t)VP_BR_200M;
     s_deinited         = 0u;
@@ -1707,6 +1904,27 @@ static int vp_on_register(const S5PluginCtx *ctx) {
         }
     }
 
+    static const S5UiItemSpec nroff_items[2] = {
+        {
+            .plugin_fourcc = FOURCC_VPAT, .item_id = 9u, .kind = S5_UI_TOGGLE,
+            .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
+            .label = "关闭视频降噪和锐化",
+            .get_val = vp_nroff_get_enabled, .set_val = vp_nroff_set_enabled,
+        },
+        {
+            .plugin_fourcc = FOURCC_VPAT, .item_id = 10u, .kind = S5_UI_INFO,
+            .flags = S5_UI_FLAG_HIGHLIGHT_ON,
+            .label = "降噪/锐化状态",
+            .format_val = vp_nroff_fmt_status,
+        },
+    };
+    for (uint32_t i = 0u; i < 2u; ++i) {
+        if (api->ui_register_item(l1, &nroff_items[i]) < 0) {
+            vp_on_deinit();
+            return -14 - (int)i;
+        }
+    }
+
     api->trace_push('V');
     S5_API_LOG(api, "[v_patch] unified video unlock + 3K OpenGate (48/50/60p) + 5.9K VBV2 plugin ready\n");
     return 0;
@@ -1725,7 +1943,7 @@ static const S5PluginDesc g_vp_desc = {
     .name            = "v_patch",
     .flags           = S5_PLG_FLAG_NONE,
     .on_register     = vp_on_register,
-    .on_config_ready = 0,
+    .on_config_ready = vp_on_config_ready,
     .on_deinit       = vp_deinit_v3,
 };
 
