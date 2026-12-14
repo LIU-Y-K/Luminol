@@ -157,7 +157,6 @@ static volatile uint32_t    s_ui_sys_mutating     = 0u;
 static S5TryLock         s_plg_op_busy         = S5_TRYLOCK_INIT;
 static volatile uint8_t  s_sys_refresh_pending = 0u;
 static volatile uint8_t  s_plg_scan_pending    = 0u;
-static volatile uint8_t  s_plg_reboot_pending  = 0u;
 static volatile uint8_t  s_ui_poff_flushed     = 0u;
 static volatile uint32_t s_plg_list_dirty      = 0u;
 static volatile uint32_t s_plg_list_retry      = 0u;
@@ -2218,38 +2217,6 @@ static void ui_sys_fmt_no_plg(void *ctx, char *buf, uint32_t max_len) {
     ui_strcpy_lim(buf, g_plugin_ledger.list_found ? "MODS 无插件" : "未发现 .s5p", max_len);
 }
 
-static int32_t ui_sys_get_reboot_needed(void *ctx) {
-    (void)ctx;
-    return s5_plugin_catalog_needs_reboot() ? 1 : 0;
-}
-
-static void ui_sys_fmt_reboot_now(void *ctx, char *buf, uint32_t max_len) {
-    (void)ctx;
-    ui_strcpy_lim(buf, "待重启生效", max_len);
-}
-
-static void ui_sys_reboot_confirm_cb(void *ctx, int32_t btn_idx) {
-    (void)ctx;
-    if (btn_idx != 1)
-        return;
-    /* Defer flush + cold reboot to s5_ui_process_pending_ops() safepoint (s_ui_cb_depth == 0!) */
-    s_plg_reboot_pending = 1u;
-    s5_dmb_sy();
-}
-
-static void ui_sys_on_plg_reboot(void *ctx) {
-    (void)ctx;
-    static const S5UiDialogSpec dlg = {
-        .title       = "重启相机",
-        .message     = "插件清单已修改\n确定立即重启相机使更改生效吗？",
-        .btn_left    = "取消",
-        .btn_right   = "立即重启",
-        .default_btn = 0u,
-        .on_result   = ui_sys_reboot_confirm_cb,
-    };
-    (void)s5_ui_show_dialog(&dlg);
-}
-
 static void ui_sys_on_plg_detail(void *ctx) {
     uint32_t idx = (uint32_t)(uintptr_t)ctx;
     if (idx >= S5_PLUGIN_CATALOG_MAX) return;
@@ -2408,7 +2375,7 @@ void s5_ui_process_pending_ops(void) {
     if (s_ui_poff_flushed)
         return;
     int need_list = (s_plg_list_dirty != 0u || (s_plg_list_retry != 0u && s_plg_list_due_now != 0u)) ? 1 : 0;
-    if (!s_sys_refresh_pending && !s_plg_scan_pending && !need_list && !s_plg_reboot_pending)
+    if (!s_sys_refresh_pending && !s_plg_scan_pending && !need_list)
         return;
 #ifndef S5_HOST_TEST
     if (s5_ui_is_rendering())
@@ -2467,29 +2434,6 @@ void s5_ui_process_pending_ops(void) {
                 ui_commit_now(1);
             }
         }
-    }
-
-    /* 3. Deferred one-click cold reboot (runs at safepoint with s_ui_cb_depth == 0!) */
-    if (s_plg_reboot_pending && !s_ui_poff_flushed) {
-        s_plg_reboot_pending = 0u;
-        int frc = ui_flush_list_locked(0);
-        if (frc != S5_OK) {
-            if (g_ui_state.visible) {
-                s5_ui_toast("清单保存失败，已取消重启", 1800u);
-                ui_commit_now(1);
-            }
-            s5_trylock_release(&s_plg_op_busy);
-            return;
-        }
-        const S5SysSvc *sys = (const S5SysSvc *)s5_service_query(S5_SVC_SYS, 1u);
-        s5_trylock_release(&s_plg_op_busy);
-        if (sys && sys->hw_cold_reboot) {
-            sys->hw_cold_reboot();
-        } else if (g_ui_state.visible) {
-            s5_ui_toast("请手动关机再开机生效", 1800u);
-            ui_commit_now(1);
-        }
-        return;
     }
 
     s5_trylock_release(&s_plg_op_busy);
@@ -2770,19 +2714,6 @@ void s5_ui_refresh_system_pages(void) {
                 plg_row.format_val    = ui_sys_fmt_plg_status;
                 plg_row.on_action     = ui_sys_on_plg_toggle;
                 (void)ui_register_item_owned(s_sys_l2_plgs, &plg_row, -1);
-            }
-            if (s5_plugin_catalog_needs_reboot()) {
-                static const S5UiItemSpec reboot_row = {
-                    .plugin_fourcc = S5_UI_FOURCC_SYS,
-                    .item_id       = 0xF180u,
-                    .kind          = S5_UI_ACTION,
-                    .flags         = S5_UI_FLAG_HIGHLIGHT_ON,
-                    .label         = "立即重启相机",
-                    .get_val       = ui_sys_get_reboot_needed,
-                    .format_val    = ui_sys_fmt_reboot_now,
-                    .on_action     = ui_sys_on_plg_reboot,
-                };
-                (void)ui_register_item_owned(s_sys_l2_plgs, &reboot_row, -1);
             }
         }
     }
@@ -3451,7 +3382,6 @@ void s5_ui_init(void) {
     s5_trylock_init(&s_plg_op_busy);
     s_sys_refresh_pending = 0u;
     s_plg_scan_pending = 0u;
-    s_plg_reboot_pending = 0u;
     s_ui_poff_flushed = 0u;
     s_plg_list_dirty = 0u;
     s_plg_list_retry = 0u;
@@ -3523,7 +3453,6 @@ void s5_ui_shutdown(void) {
 #endif
     s_sys_refresh_pending = 0u;
     s_plg_scan_pending    = 0u;
-    s_plg_reboot_pending  = 0u;
     s_plg_list_dirty      = 0u;
     s_plg_list_retry      = 0u;
     s_plg_list_due_now    = 0u;
@@ -3543,7 +3472,6 @@ void s5_ui_shutdown_poweroff(void) {
      * entire heap slab in s5_heap_shutdown_poweroff() immediately afterwards). */
     s_sys_refresh_pending = 0u;
     s_plg_scan_pending    = 0u;
-    s_plg_reboot_pending  = 0u;
     s_plg_list_dirty      = 0u;
     s_plg_list_retry      = 0u;
     s_plg_list_due_now    = 0u;

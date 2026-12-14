@@ -8,9 +8,9 @@
  *   5. One-click SET toggle ON/OFF:
  *        - Enabling moves plugin to the end of the enabled section (preserving existing enabled order)
  *        - Disabling moves plugin into the alphabetically sorted disabled section
- *        - Persists A:\MODS\LIST.TXT cleanly and displays "立即重启相机" action row
+ *        - Persists A:\MODS\LIST.TXT cleanly (reboot-to-apply)
  *   6. DIAL_L / DIAL_R reordering within the enabled section only (disabled plugins stay alphabetical)
- *   7. Confirmation dialog + one-click cold reboot invoking S5_SVC_SYS::hw_cold_reboot + pre-poweroff flush
+ *   7. No-SD save failure retry + pre-poweroff LIST.TXT flush
  *   8. Reboot simulation verifying saved LIST.TXT order takes effect cleanly
  *   9. Boot with NO LIST.TXT -> auto-scan -> enable creates A:\MODS\LIST.TXT
  */
@@ -38,7 +38,6 @@ static VsdFile  v_files[VSD_MAX_FILES];
 static uint32_t v_fd_pos[VSD_MAX_FILES];
 static int      v_sd_present = 1;
 static uint32_t v_tick_ms = 100u;
-static uint32_t v_reboot_calls = 0u;
 static int      v_drive_a_present = 1;
 
 static void vsd_reset(void) {
@@ -46,7 +45,6 @@ static void vsd_reset(void) {
     memset(v_fd_pos, 0, sizeof(v_fd_pos));
     v_sd_present = 1;
     v_drive_a_present = 1;
-    v_reboot_calls = 0u;
 }
 
 static int vsd_find(const char *path) {
@@ -244,7 +242,7 @@ uint32_t s5_fw_free_dram_pool(uint32_t va) { (void)va; return 0u; }
 void     s5_fw_sha256_init(void *c) { (void)c; }
 void     s5_fw_sha256_update(void *c, const void *d, uint32_t l) { (void)c;(void)d;(void)l; }
 void     s5_fw_sha256_final(void *c, uint8_t *o) { (void)c; memset(o, 0, 32u); }
-void     s5_fw_hw_reboot(void) { v_reboot_calls++; }
+void     s5_fw_hw_reboot(void) {}
 void     s5_fw_wfi(void) {}
 void     s5_fw_icache_inv(void) {}
 void     s5_fw_dcache_clean_range(uint32_t a, uint32_t b) { (void)a;(void)b; }
@@ -262,20 +260,6 @@ int      s5_ui_render_check_truncated(uint8_t f, int hl2, int sc, const char *l,
     if (ov) *ov = 0;
     return 0;
 }
-
-static void mock_cold_reboot(void) {
-    /* Verify reboot runs strictly at safepoint (s_ui_cb_depth == 0) and exercises real pre-poweroff + UI shutdown! */
-    assert(s5_ui_is_cb_active() == 0);
-    s5_ui_flush_pre_poweroff();
-    s5_ui_shutdown();
-    v_reboot_calls++;
-}
-
-static const S5SysSvc g_mock_sys_svc = {
-    .version        = 1u,
-    .struct_size    = (uint32_t)sizeof(S5SysSvc),
-    .hw_cold_reboot = mock_cold_reboot,
-};
 
 /* ========================= Synthetic S5P3 Builder ========================= */
 static void put_valid_s5p(const char *path) {
@@ -371,7 +355,6 @@ static void boot_core_subsystems(void) {
     s5_net_init();
     s5_sched_init();
     s5_service_init();
-    assert(s5_service_register(S5_SVC_SYS, 1u, &g_mock_sys_svc) == S5_OK);
     s5_plugin_mgr_init();
     s5_plugin_host_set_resolver(host_plugin_resolver);
 }
@@ -501,10 +484,9 @@ int main(void) {
     assert(cur == 2u); /* Cursor tracked mod_d.s5p to row 2! */
     assert(s5_plugin_catalog_needs_reboot() == 1);
     assert(g_plugin_ledger.loaded_count == 2u); /* No risky live load; reboot-to-apply! */
-    /* 6 plugins + 1 bottom "立即重启相机" action row = 7 items */
     S5UiHandle vis[16];
     uint32_t vcnt = s5_ui_collect_visible_items(s5_ui_get_current_page(), vis, 16u);
-    assert(vcnt == 7u);
+    assert(vcnt == 6u);
     char val_buf[32];
     int is_act = 0;
     s5_ui_format_item_value(vis[2], val_buf, sizeof(val_buf), &is_act);
@@ -535,7 +517,7 @@ int main(void) {
     s5_ui_get_nav_view(&cur, 0, 0, 0);
     assert(cur == 5u);
     vcnt = s5_ui_collect_visible_items(s5_ui_get_current_page(), vis, 16u);
-    assert(vcnt == 7u);
+    assert(vcnt == 6u);
     s5_ui_format_item_value(vis[5], val_buf, sizeof(val_buf), &is_act);
     assert(strcmp(val_buf, "待重启关闭") == 0 && is_act == 0);
     s5_ui_on_poll_tick(20u);
@@ -563,33 +545,16 @@ int main(void) {
     s5_ui_get_nav_view(&cur, 0, 0, 0);
     assert(cur == 0u);
 
-    /* ---- Test 6: Deferred Cold Reboot + No-SD Cancel + Reinsert Retry + Real Shutdown ---- */
-    /* Wrap UP from row 0 -> row 6 ("立即重启相机") */
-    assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1);
-    s5_ui_get_nav_view(&cur, 0, 0, 0);
-    assert(cur == 6u);
-
-    /* 6A. Simulate SD removed when user confirms reboot -> MUST cancel reboot & keep retry flag! */
+    /* ---- Test 6: No-SD Save Failure Retains Retry Flag -> Reinsert SD + Pre-Poweroff Flush Succeeds ---- */
     v_sd_present = 0;
-    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1); /* Opens reboot confirmation dialog */
-    assert(s5_ui_is_dialog_open() == 1);
-    assert(s5_ui_get_active_dialog()->focus_btn == 0u); /* Default focus is "取消" for safety */
-    assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1);     /* Move focus to "立即重启" */
-    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);       /* Defers reboot to safepoint (NOT inside cb!) */
-    assert(v_reboot_calls == 0u);                       /* Must NOT execute synchronously inside dialog cb! */
-    s5_ui_on_poll_tick(20u);                            /* Safepoint sees SD missing -> cancels reboot! */
-    assert(v_reboot_calls == 0u);
-
-    /* 6B. Reinsert SD and confirm reboot -> safepoint retries save, persists LIST.TXT, calls hw_cold_reboot! */
+    v_tick_ms += 700u;
+    s5_ui_on_poll_tick(700u); /* Debounced reorder save fails because SD is absent -> sets retry flag! */
+    /* Reinsert SD, close menu & invoke pre-poweroff flush -> retries & persists exact new order! */
     v_sd_present = 1;
-    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);
-    assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1);
-    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);
-    assert(v_reboot_calls == 0u);
-    s5_ui_on_poll_tick(20u);
-    assert(v_reboot_calls == 1u);
+    s5_ui_close(1);
+    s5_ui_flush_pre_poweroff();
 
-    /* Verify pre-reboot flush persisted exact new order: mod_d -> mod_a -> # mod_b -> # mod_c -> # mod_m -> # mod_z */
+    /* Verify pre-poweroff flush persisted exact new order: mod_d -> mod_a -> # mod_b -> # mod_c -> # mod_m -> # mod_z */
     saved_list = vsd_get_str("A:\\MODS\\LIST.TXT");
     pd = strstr(saved_list, "\nmod_d.s5p\n");
     pa = strstr(saved_list, "\nmod_a.s5p\n");
@@ -599,6 +564,7 @@ int main(void) {
 
     /* ---- Test 7: Simulated Reboot Loads Saved LIST.TXT in Exact New Order + Preserves Disabled KV ---- */
     s5_plugin_deinit_all(S5_DEINIT_UNLOAD);
+    s5_ui_shutdown();
     s5_kv_shutdown();
     s5_heap_shutdown();
 
@@ -705,7 +671,7 @@ int main(void) {
     assert(s5_plugin_catalog_set_enabled("bad1.s5p", 0) == 0);
     s5_ui_refresh_system_pages();
     vcnt = s5_ui_collect_visible_items(s5_ui_get_current_page(), vis, 16u);
-    assert(vcnt == 2u); /* bad1.s5p + 立即重启相机 */
+    assert(vcnt == 1u);
     s5_ui_format_item_value(vis[0], val_buf, sizeof(val_buf), &is_act);
     assert(strcmp(val_buf, "已关闭") == 0 && is_act == 0);
     s5_ui_close(0);
@@ -748,6 +714,6 @@ int main(void) {
     s5_kv_shutdown();
     s5_heap_shutdown();
 
-    printf("[PASS] Tier 1 Plugin Manager E2E: LIST.TXT + Canonical Sort + KV Retention + Auto-Scan + Toggle/Reorder + Deferred Reboot + 24/32 Caps + Drive-B Fallback + Hidden-Root Reanchor\n");
+    printf("[PASS] Tier 1 Plugin Manager E2E: LIST.TXT + Canonical Sort + KV Retention + Auto-Scan + Toggle/Reorder + No-SD Retry/Flush + 24/32 Caps + Drive-B Fallback + Hidden-Root Reanchor\n");
     return 0;
 }
