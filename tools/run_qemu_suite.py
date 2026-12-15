@@ -94,7 +94,7 @@ TIER_MAP = {
     "l2": (
         "core", "fdl_cjk", "vpatch", "vpnroff", "lut17", "hdrgm", "sfx", "flash", "timelapse",
         "shutoff", "burst", "sdfix", "menubg", "cnlang", "wfm", "custom", "lidareye",
-        "devlink", "allplg", "netssh", "lumixlab",
+        "devlink", "allplg", "netssh", "lumixlab", "hzoom",
     ),
     "l3": ("pvc03v", "deploy"),
 

@@ -418,7 +418,7 @@ def main() -> None:
     plugin_test_suites = [
         "fdl_cjk", "vpatch", "vpnroff", "lut17", "hdrgm", "sfx", "flash", "timelapse",
         "shutoff", "burst", "sdfix",
-        "menubg", "cnlang", "wfm", "custom", "lidareye", "devlink", "allplg", "netssh", "lumixlab",
+        "menubg", "cnlang", "wfm", "custom", "lidareye", "devlink", "allplg", "netssh", "lumixlab", "hzoom",
     ]
     ap.add_argument(
         "--with-plugin-tests",
@@ -871,7 +871,7 @@ def main() -> None:
         extra_suites.extend([
             "fdl_cjk", "vpatch", "vpnroff", "lut17", "hdrgm", "sfx", "flash", "timelapse",
             "shutoff", "burst", "sdfix",
-            "menubg", "cnlang", "wfm", "custom", "lidareye", "devlink", "allplg", "netssh", "lumixlab", "pvc03v", "deploy",
+            "menubg", "cnlang", "wfm", "custom", "lidareye", "devlink", "allplg", "netssh", "lumixlab", "hzoom", "pvc03v", "deploy",
         ])
     else:
         if args.with_plugin_tests:
