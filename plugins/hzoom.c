@@ -605,8 +605,7 @@ static int hz_install_hooks(void) {
         return 0;
     }
     if (!hz_verify_prog_fingerprints()) {
-        if (s_sys && s_sys->log_str)
-            s_sys->log_str("[hzoom] stock V2.90 fingerprint mismatch, refusing hook install\n");
+        S5_SYS_LOG(s_sys, "[hzoom] stock V2.90 fingerprint mismatch, refusing hook install\n");
         return -4;
     }
 
@@ -1265,8 +1264,7 @@ static int hzoom_on_register(const S5PluginCtx *ctx) {
     hz_sync_hud_vis();
 
     if (s_sys->trace_push) s_sys->trace_push('Z');
-    if (s_sys->log_str)
-        s_sys->log_str("[hzoom] v2.5 ABI v3 8-BL (1:1 LV+JPEG + EXIF 0xA405 + 1x Reset) ready\n");
+    S5_SYS_LOG(s_sys, "[hzoom] v2.5 ABI v3 8-BL (1:1 LV+JPEG + EXIF 0xA405 + 1x Reset) ready\n");
     return 0;
 }
 
