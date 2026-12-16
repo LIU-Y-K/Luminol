@@ -71,6 +71,25 @@
 #define RGBA_CYAN              0x33E6F2FFu
 #define RGBA_RED               0xE83A3AFFu
 
+static const S5TrEntry k_di_tr[] = {
+    TRANSLATION("di.tab",         S5_LANG_ZH, "双原生ISO"),
+    TRANSLATION("di.tab",         S5_LANG_EN, "Dual ISO"),
+    TRANSLATION("di.mode_auto",   S5_LANG_ZH, "自动 (原厂)"),
+    TRANSLATION("di.mode_auto",   S5_LANG_EN, "Auto (Stock)"),
+    TRANSLATION("di.mode_low",    S5_LANG_ZH, "强制低原生 (LOW)"),
+    TRANSLATION("di.mode_low",    S5_LANG_EN, "Force Low (LOW)"),
+    TRANSLATION("di.mode_high",   S5_LANG_ZH, "强制高原生 (HIGH)"),
+    TRANSLATION("di.mode_high",   S5_LANG_EN, "Force High (HIGH)"),
+    TRANSLATION("di.lock",        S5_LANG_ZH, "双原生ISO锁定"),
+    TRANSLATION("di.lock",        S5_LANG_EN, "Dual ISO Lock"),
+    TRANSLATION("di.circuit",     S5_LANG_ZH, "实时电路(LV/Rec)"),
+    TRANSLATION("di.circuit",     S5_LANG_EN, "Circuit (LV/Rec)"),
+    TRANSLATION("di.badge",       S5_LANG_ZH, "取景器增益角标"),
+    TRANSLATION("di.badge",       S5_LANG_EN, "LV Gain Badge"),
+    TRANSLATION("di.toast_guard", S5_LANG_ZH, "NAND守卫未就绪，已拒绝锁定"),
+    TRANSLATION("di.toast_guard", S5_LANG_EN, "NAND guard unready; lock blocked"),
+};
+
 /* ========================= Compact Plugin State (< 64 B .bss, Zero-Shim ABI v3) ========================= */
 static const S5SysSvc  *s_sys            = 0;
 static const S5HookSvc *s_hook           = 0;
@@ -120,9 +139,9 @@ static inline void diso_lock_release(void) {
 }
 
 static const char *const DISO_LABELS[DISO_MODE_COUNT] = {
-    S5_TR("自动 (原厂)", "Auto (Stock)"),
-    S5_TR("强制低原生 (LOW)", "Force Low (LOW)"),
-    S5_TR("强制高原生 (HIGH)", "Force High (HIGH)"),
+    "di.mode_auto",
+    "di.mode_low",
+    "di.mode_high",
 };
 
 /* ========================= Atomic 32-bit LDREX/STREX CAS & Accessors ========================= */
@@ -172,7 +191,7 @@ static void diso_apply_mode(int32_t req_mode) {
     if (mode != DISO_MODE_AUTO && !s_eep_guard_ok) {
         s_diso_mode = DISO_MODE_AUTO;
         if (s_ui && s_ui->toast && s_ui->is_open && s_ui->is_open())
-            s_ui->toast(S5_TR("NAND守卫未就绪，已拒绝锁定", "NAND guard unready; lock blocked"), 1600u);
+            s_ui->toast("di.toast_guard", 1600u);
         return;
     }
     volatile uint32_t *p_word = (volatile uint32_t *)(uintptr_t)DISO_ADDR_MODE_WORD;
@@ -469,7 +488,8 @@ static int diso_on_register(const S5PluginCtx *ctx) {
     s_sys  = (const S5SysSvc  *)ctx->query_service(S5_SVC_SYS,  1u);
     s_hook = (const S5HookSvc *)ctx->query_service(S5_SVC_HOOK, 1u);
     s_ui   = (const S5UiSvc   *)ctx->query_service(S5_SVC_UI,   1u);
-    if (!s_sys || !s_ui)
+    if (!s_sys || !s_ui ||
+        s_ui->struct_size < (uint32_t)(offsetof(S5UiSvc, close) + sizeof(s_ui->close)))
         return -1;
     s_deinited       = 0u;
     s_diso_mode      = DISO_MODE_AUTO;
@@ -489,6 +509,8 @@ static int diso_on_register(const S5PluginCtx *ctx) {
     s_next_eep_async = 0;
     s_eep_guard_ok   = 0u;
 
+    (void)S5_UI_REG_TR(s_ui, k_di_tr);
+
     static const S5UiHudSpec hud_spec = {
         .plugin_fourcc = FOURCC_DISO,
         .name          = "Dual ISO Badge",
@@ -500,14 +522,14 @@ static int diso_on_register(const S5PluginCtx *ctx) {
     s_hud_handle = s_ui->register_hud(&hud_spec);
     diso_sync_hud();
 
-    S5UiHandle l1 = s_ui->add_l1_tab(S5_TR("双原生ISO", "Dual ISO"), FOURCC_DISO);
+    S5UiHandle l1 = s_ui->add_l1_tab("di.tab", FOURCC_DISO);
     if (l1 < 0) return -10;
 
     static const S5UiItemSpec items[3] = {
         {
             .plugin_fourcc = FOURCC_DISO, .item_id = 1u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = S5_TR("双原生ISO锁定", "Dual ISO Lock"),
+            .label = "di.lock",
             .enum_labels = DISO_LABELS, .enum_count = DISO_MODE_COUNT,
             .ctx = &s_diso_mode, .get_val = diso_get_i32, .set_val = diso_set_mode,
         },
@@ -515,13 +537,13 @@ static int diso_on_register(const S5PluginCtx *ctx) {
             .plugin_fourcc = FOURCC_DISO, .item_id = 2u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON | S5_UI_FLAG_LIVE,
             .refresh_ms = 250u,
-            .label = S5_TR("实时电路(LV/Rec)", "Circuit (LV/Rec)"),
+            .label = "di.circuit",
             .format_val = diso_fmt_live_telemetry,
         },
         {
             .plugin_fourcc = FOURCC_DISO, .item_id = 3u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = S5_TR("取景器增益角标", "LV Gain Badge"),
+            .label = "di.badge",
             .ctx = &s_hud_badge, .get_val = diso_get_i32, .set_val = diso_set_badge,
         },
     };

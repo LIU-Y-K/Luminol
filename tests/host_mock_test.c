@@ -332,13 +332,10 @@ int      s5_ui_render_check_truncated(uint8_t focus_zone, int has_l2, int show_c
                                       const char *label, const char *value,
                                       int *out_lbl_trunc, int *out_val_trunc) {
     (void)focus_zone; (void)has_l2; (void)show_chevron;
-    uint8_t lang = s5_ui_get_lang();
-    const char *lp = ""; uint32_t ll = 0u;
-    const char *vp = ""; uint32_t vl = 0u;
-    s5_tr_resolve_span(label, lang, &lp, &ll);
-    s5_tr_resolve_span(value, lang, &vp, &vl);
-    int lt = (ll > 24u) ? 1 : 0;
-    int vt = (vl > 24u) ? 1 : 0;
+    const char *lp = label ? label : "";
+    const char *vp = value ? value : "";
+    int lt = (strlen(lp) > 24u) ? 1 : 0;
+    int vt = (strlen(vp) > 24u) ? 1 : 0;
     if (out_lbl_trunc) *out_lbl_trunc = lt;
     if (out_val_trunc) *out_val_trunc = vt;
     return (lt || vt) ? 1 : 0;
@@ -508,11 +505,7 @@ static void test_ui_framework(void) {
     s5_kv_init(0u);
     s5_ui_init();
     assert(g_ui_state.magic == S5_UI_STATE_MAGIC);
-    {
-        char root_title[32];
-        s5_ui_get_page_title_buf(S5_UI_PAGE_ROOT, root_title, sizeof(root_title));
-        assert(strcmp(root_title, "插件功能") == 0);
-    }
+    assert(strcmp(s5_ui_get_page_title(S5_UI_PAGE_ROOT), "插件功能") == 0);
 
     /* 1. Register items under owner 0 & 1, plus failed owner 9 that MUST roll back cleanly */
     s5_ui_set_loading_owner(9);
@@ -644,11 +637,8 @@ static void test_ui_framework(void) {
     assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* L1 -> "全局设置" (has L2!) */
     s5_ui_get_rail_view(&rv);
     assert(rv.l1_sel == 1u && rv.has_l2 == 1u && rv.l2_count == 3u);
-    char tbuf_l1[48], tbuf_l2[48];
-    s5_ui_get_page_title_buf(rv.active_l1, tbuf_l1, sizeof(tbuf_l1));
-    s5_ui_get_page_title_buf(rv.active_l2, tbuf_l2, sizeof(tbuf_l2));
-    assert(strcmp(tbuf_l1, "全局设置") == 0);
-    assert(strcmp(tbuf_l2, "插件管理") == 0);
+    assert(strcmp(s5_ui_get_page_title(rv.active_l1), "全局设置") == 0);
+    assert(strcmp(s5_ui_get_page_title(rv.active_l2), "插件管理") == 0);
     assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* L1 -> L2 */
     s5_ui_get_rail_view(&rv);
     assert(rv.focus_zone == S5_UI_FOCUS_L2);
@@ -665,8 +655,7 @@ static void test_ui_framework(void) {
     assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* L2 -> "按键映射" */
     s5_ui_get_rail_view(&rv);
     assert(rv.l2_count == 3u && rv.l2_sel == 2u);
-    s5_ui_get_page_title_buf(rv.active_l2, tbuf_l2, sizeof(tbuf_l2));
-    assert(strcmp(tbuf_l2, "按键映射") == 0);
+    assert(strcmp(s5_ui_get_page_title(rv.active_l2), "按键映射") == 0);
     assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1);    /* L2 -> "配置管理" */
     assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* L2 -> L1 */
     assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1);    /* L1 -> "插件功能" */
@@ -4519,11 +4508,42 @@ static void    m_i18n_set_enum(void *ctx, int32_t v) { (void)ctx; m_i18n_enum = 
 static int32_t m_i18n_get_int(void *ctx)  { (void)ctx; return m_i18n_int; }
 static void    m_i18n_set_int(void *ctx, int32_t v)  { (void)ctx; m_i18n_int = v; }
 static int     m_i18n_dummy_act(void *ctx, const S5KeyEvent *ev) { (void)ctx; (void)ev; return S5_KEY_CONSUME; }
+static const S5TrEntry k_test_i18n_tr[] = {
+    TRANSLATION("t18.tab",      S5_LANG_ZH, "测试页"),
+    TRANSLATION("t18.tab",      S5_LANG_EN, "Test Tab"),
+    TRANSLATION("t18.tab",      2u,         "テスト"),
+    TRANSLATION("t18.tog",      S5_LANG_ZH, "开关项"),
+    TRANSLATION("t18.tog",      S5_LANG_EN, "Toggle Item"),
+    TRANSLATION("t18.enm",      S5_LANG_ZH, "枚举项"),
+    TRANSLATION("t18.enm",      S5_LANG_EN, "Enum Item"),
+    TRANSLATION("t18.enm.def",  S5_LANG_ZH, "默认"),
+    TRANSLATION("t18.enm.def",  S5_LANG_EN, "Default"),
+    TRANSLATION("t18.enm.adv",  S5_LANG_ZH, "高级"),
+    TRANSLATION("t18.enm.adv",  S5_LANG_EN, "Advanced"),
+    TRANSLATION("t18.delay",    S5_LANG_ZH, "延时"),
+    TRANSLATION("t18.delay",    S5_LANG_EN, "Delay"),
+    TRANSLATION("t18.unit_s",   S5_LANG_ZH, "秒"),
+    TRANSLATION("t18.unit_s",   S5_LANG_EN, "s"),
+    TRANSLATION("t18.act",      S5_LANG_ZH, "短标"),
+    TRANSLATION("t18.act",      S5_LANG_EN, "VeryLongEnglishLabelExceeding24Chars"),
+    TRANSLATION("t18.live",     S5_LANG_ZH, "实时项"),
+    TRANSLATION("t18.live",     S5_LANG_EN, "Live Item"),
+    TRANSLATION("t18.live_val", S5_LANG_ZH, "状态:42"),
+    TRANSLATION("t18.live_val", S5_LANG_EN, "State:42"),
+    TRANSLATION("t18.kact",     S5_LANG_ZH, "快捷动作"),
+    TRANSLATION("t18.kact",     S5_LANG_EN, "Quick Action"),
+    TRANSLATION("t18.toast",    S5_LANG_ZH, "中文提示"),
+    TRANSLATION("t18.toast",    S5_LANG_EN, "English Toast"),
+    TRANSLATION("t18.body",     S5_LANG_ZH, "内容"),
+    TRANSLATION("t18.body",     S5_LANG_EN, "Body"),
+};
+
 static int32_t m_i18n_live_val = 42;
 static int32_t m_i18n_get_live(void *ctx) { (void)ctx; return m_i18n_live_val; }
 static void    m_i18n_fmt_live(void *ctx, char *buf, uint32_t max_len) {
     (void)ctx;
-    s5_tr_copy(buf, max_len, S5_TR("状态:42", "State:42"), s5_ui_get_lang());
+    const char *s = s5_ui_tr("t18.live_val");
+    snprintf(buf, max_len, "%s", s);
 }
 
 static S5SysSvc  m_i18n_sys_v1;
@@ -4538,54 +4558,7 @@ static const void *m_i18n_query_svc(uint32_t fourcc, uint32_t min_ver) {
 }
 
 static void test_i18n(void) {
-    /* 1. Pure span / copy / cat resolver edge cases */
-    const char *p = NULL;
-    uint32_t n = 0u;
-    const char *bi = S5_TR("波形图", "Waveform");
-    s5_tr_resolve_span(bi, S5_LANG_ZH, &p, &n);
-    assert(n == strlen("波形图") && memcmp(p, "波形图", n) == 0);
-    s5_tr_resolve_span(bi, S5_LANG_EN, &p, &n);
-    assert(n == strlen("Waveform") && memcmp(p, "Waveform", n) == 0);
-
-    /* Plain passthrough string (no \x1E prefix) */
-    s5_tr_resolve_span("PlainASCII", S5_LANG_EN, &p, &n);
-    assert(n == 10u && strcmp(p, "PlainASCII") == 0);
-
-    /* Empty half fallback & both-empty S5_TR("", "") */
-    s5_tr_resolve_span(S5_TR("仅中文", ""), S5_LANG_EN, &p, &n);
-    assert(n == strlen("仅中文") && memcmp(p, "仅中文", n) == 0);
-    s5_tr_resolve_span(S5_TR("", "OnlyEN"), S5_LANG_ZH, &p, &n);
-    assert(n == 6u && memcmp(p, "OnlyEN", n) == 0);
-    s5_tr_resolve_span(S5_TR("", ""), S5_LANG_ZH, &p, &n);
-    assert(n == 0u);
-    s5_tr_resolve_span(S5_TR("", ""), S5_LANG_EN, &p, &n);
-    assert(n == 0u);
-
-    /* Malformed S5_TR missing separator & embedded second \x1F */
-    s5_tr_resolve_span("\x1E" "NoSep", S5_LANG_EN, &p, &n);
-    assert(n == 5u && memcmp(p, "NoSep", n) == 0);
-    s5_tr_resolve_span("\x1E" "ZH" "\x1F" "EN1\x1F" "EN2", S5_LANG_EN, &p, &n);
-    assert(n == 7u && memcmp(p, "EN1\x1F" "EN2", 7u) == 0);
-
-    /* Boundary inputs: cap==0, cap==1, src==NULL, non-NUL-terminated dst */
-    char guard[4] = { 'A', 'B', 'C', 'D' };
-    s5_tr_copy(guard, 0u, bi, S5_LANG_EN);
-    assert(guard[0] == 'A');
-    s5_tr_copy(guard, 1u, bi, S5_LANG_EN);
-    assert(guard[0] == '\0' && guard[1] == 'B');
-    s5_tr_copy(guard, sizeof(guard), NULL, S5_LANG_EN);
-    assert(guard[0] == '\0');
-    char nonul[4] = { 'X', 'Y', 'Z', 'W' };
-    s5_tr_cat(nonul, sizeof(nonul), bi, S5_LANG_EN);
-    assert(memcmp(nonul, "XYZW", 4u) == 0);
-
-    /* UTF-8 multi-byte boundary truncation safety in s5_tr_copy */
-    char small_buf[6];
-    s5_tr_copy(small_buf, sizeof(small_buf), S5_TR("波形图", "Waveform"), S5_LANG_ZH);
-    /* "波" = 3 bytes, "形" would need 6 bytes > cap-1=5, so must cleanly keep only "波" */
-    assert(strcmp(small_buf, "波") == 0);
-
-    /* 2. Follow-System (AUTO) & Force ZH / Force EN state machine */
+    /* 1. Translation table registration, validation, extensibility, EN fallback, and rollback */
     vsd_reset();
     s5_kv_init(0u);
     s5_key_init();
@@ -4593,30 +4566,98 @@ static void test_i18n(void) {
     s5_var_osd_ready_flag_mock = 1u;
     s5_var_osd_lang_id_mock = S5_OSD_LANG_ID_SC; /* 6 = SC */
 
-    S5UiHandle tab = s5_ui_add_l1_tab(S5_TR("测试页", "Test Tab"), 0x4931384Eu);
-    static const char *const k_enm[] = { S5_TR("默认", "Default"), S5_TR("高级", "Advanced") };
+    /* Validation edge cases */
+    assert(s5_ui_register_translations(NULL, 1u) == S5_ERR_INVAL);
+    assert(s5_ui_register_translations(k_test_i18n_tr, 0u) == S5_ERR_INVAL);
+    assert(s5_ui_register_translations(k_test_i18n_tr, S5_TR_MAX_PER_TABLE + 1u) == S5_ERR_INVAL);
+    {
+        static const S5TrEntry bad_empty_key[] = { TRANSLATION("", S5_LANG_EN, "X") };
+        static const S5TrEntry bad_null_txt[]  = { TRANSLATION("bad.k", S5_LANG_EN, NULL) };
+        static const S5TrEntry bad_empty_txt[] = { TRANSLATION("bad.e", S5_LANG_EN, "") };
+        assert(s5_ui_register_translations(bad_empty_key, 1u) == S5_ERR_INVAL);
+        assert(s5_ui_register_translations(bad_null_txt, 1u) == S5_ERR_INVAL);
+        assert(s5_ui_register_translations(bad_empty_txt, 1u) == S5_ERR_INVAL);
+    }
+    assert(s5_ui_is_tr_active() == 0);
+
+    /* Core built-in keys available immediately after s5_ui_init() */
+    assert(strcmp(s5_ui_tr_lang("CORE.settings", S5_LANG_ZH), "全局设置") == 0);
+    assert(strcmp(s5_ui_tr_lang("CORE.settings", S5_LANG_EN), "Settings") == 0);
+    assert(strcmp(s5_ui_tr_lang("CORE.settings", 2u), "Settings") == 0); /* Future lang -> EN fallback */
+    assert(strcmp(s5_ui_tr_lang("PlainASCII", S5_LANG_EN), "PlainASCII") == 0); /* Passthrough */
+    assert(strcmp(s5_ui_tr_lang(NULL, S5_LANG_EN), "") == 0);
+
+    /* Plugin-owned table registration + owner rollback + Bloom rebuild */
+    {
+        static const S5TrEntry k_tmp_tr[] = {
+            TRANSLATION("tmp.hello", S5_LANG_ZH, "临时"),
+            TRANSLATION("tmp.hello", S5_LANG_EN, "Temp"),
+        };
+        s5_ui_set_loading_owner(5);
+        assert(s5_ui_register_translations(k_tmp_tr, S5_TR_COUNT(k_tmp_tr)) == S5_OK);
+        assert(strcmp(s5_ui_tr_lang("tmp.hello", S5_LANG_ZH), "临时") == 0);
+        assert(strcmp(s5_ui_tr_lang("tmp.hello", S5_LANG_EN), "Temp") == 0);
+        s5_ui_rollback_owner(5);
+        assert(strcmp(s5_ui_tr_lang("tmp.hello", S5_LANG_ZH), "tmp.hello") == 0); /* Rolled back */
+        assert(strcmp(s5_ui_tr_lang("CORE.settings", S5_LANG_ZH), "全局设置") == 0); /* Core intact */
+        s5_ui_set_loading_owner(-1);
+    }
+
+    /* Register test plugin translation table (idempotent duplicate returns S5_OK without consuming extra slot) */
+    assert(s5_ui_register_translations(k_test_i18n_tr, S5_TR_COUNT(k_test_i18n_tr)) == S5_OK);
+    assert(s5_ui_register_translations(k_test_i18n_tr, S5_TR_COUNT(k_test_i18n_tr)) == S5_OK);
+    assert(strcmp(s5_ui_tr_lang("t18.tab", S5_LANG_ZH), "测试页") == 0);
+    assert(strcmp(s5_ui_tr_lang("t18.tab", S5_LANG_EN), "Test Tab") == 0);
+    assert(strcmp(s5_ui_tr_lang("t18.tab", 2u), "テスト") == 0); /* Extensible 3rd language */
+    assert(strcmp(s5_ui_tr_lang("t18.tog", 2u), "Toggle Item") == 0); /* Missing 3rd lang -> EN fallback */
+
+    /* Table capacity exhaustion (S5_TR_MAX_TABLES) -> S5_ERR_BUSY, then rollback frees slots */
+    {
+        static S5TrEntry fill_tbls[S5_TR_MAX_TABLES];
+        s5_ui_set_loading_owner(6);
+        uint32_t added = 0u;
+        for (uint32_t i = 0u; i < S5_TR_MAX_TABLES; ++i) {
+            fill_tbls[i].key  = "cap.k";
+            fill_tbls[i].lang = S5_LANG_EN;
+            fill_tbls[i].text = "Cap";
+            int rc = s5_ui_register_translations(&fill_tbls[i], 1u);
+            if (rc == S5_OK) added++;
+            else { assert(rc == S5_ERR_BUSY); break; }
+        }
+        assert(added == S5_TR_MAX_TABLES - 2u); /* Core + k_test_i18n_tr occupy 2 slots */
+        assert(s5_ui_register_translations(&fill_tbls[0], 1u) == S5_OK); /* Idempotent existing ptr */
+        static const S5TrEntry overflow_tr[] = { TRANSLATION("cap.ovf", S5_LANG_EN, "Ovf") };
+        assert(s5_ui_register_translations(overflow_tr, 1u) == S5_ERR_BUSY);
+        s5_ui_rollback_owner(6);
+        assert(strcmp(s5_ui_tr_lang("t18.tab", S5_LANG_EN), "Test Tab") == 0);
+        s5_ui_set_loading_owner(-1);
+    }
+
+    /* 2. Follow-System (AUTO) & Force ZH / Force EN state machine */
+    S5UiHandle tab = s5_ui_add_l1_tab("t18.tab", 0x4931384Eu);
+    static const char *const k_enm[] = { "t18.enm.def", "t18.enm.adv" };
     S5UiItemSpec it_tog = {
         .plugin_fourcc = 0x4931384Eu, .item_id = 1u, .kind = S5_UI_TOGGLE,
-        .label = S5_TR("开关项", "Toggle Item"), .get_val = m_i18n_get_tog, .set_val = m_i18n_set_tog,
+        .label = "t18.tog", .get_val = m_i18n_get_tog, .set_val = m_i18n_set_tog,
     };
     S5UiItemSpec it_enm = {
         .plugin_fourcc = 0x4931384Eu, .item_id = 2u, .kind = S5_UI_ENUM,
-        .label = S5_TR("枚举项", "Enum Item"), .enum_labels = k_enm, .enum_count = 2u,
+        .label = "t18.enm", .enum_labels = k_enm, .enum_count = 2u,
         .get_val = m_i18n_get_enum, .set_val = m_i18n_set_enum,
     };
     S5UiItemSpec it_int = {
         .plugin_fourcc = 0x4931384Eu, .item_id = 3u, .kind = S5_UI_INT,
-        .label = S5_TR("延时", "Delay"), .int_min = 0, .int_max = 10, .int_step = 1,
-        .int_unit = S5_TR("秒", "s"), .get_val = m_i18n_get_int, .set_val = m_i18n_set_int,
+        .label = "t18.delay", .int_min = 0, .int_max = 10, .int_step = 1,
+        .int_unit = "t18.unit_s", .get_val = m_i18n_get_int, .set_val = m_i18n_set_int,
     };
     S5UiItemSpec it_act = {
         .plugin_fourcc = 0x4931384Eu, .item_id = 4u, .kind = S5_UI_ACTION,
-        .label = S5_TR("短标", "VeryLongEnglishLabelExceeding24Chars"),
+        .label = "t18.act",
     };
     S5UiItemSpec it_live = {
         .plugin_fourcc = 0x4931384Eu, .item_id = 5u, .kind = S5_UI_INFO,
         .flags = S5_UI_FLAG_LIVE, .refresh_ms = 50u,
-        .label = S5_TR("实时项", "Live Item"), .get_val = m_i18n_get_live, .format_val = m_i18n_fmt_live,
+        .label = "t18.live", .get_val = m_i18n_get_live, .format_val = m_i18n_fmt_live,
     };
     S5UiHandle h_tog  = s5_ui_register_item(tab, &it_tog);
     S5UiHandle h_enm  = s5_ui_register_item(tab, &it_enm);
@@ -4627,7 +4668,7 @@ static void test_i18n(void) {
 
     S5KeyActionSpec kas = {
         .plugin_fourcc = 0x4931384Eu, .action_id = 1u,
-        .label = S5_TR("快捷动作", "Quick Action"),
+        .label = "t18.kact",
         .default_key_id = S5_KEY_ID_FN2,
         .scope_mask = S5_KEY_SCOPE_LIVEVIEW,
         .on_action = m_i18n_dummy_act,
@@ -4638,7 +4679,7 @@ static void test_i18n(void) {
     s5_ui_finalize_boot();
     assert(s5_ui_get_lang_mode() == S5_LANG_MODE_AUTO);
     assert(s5_ui_get_lang() == S5_LANG_ZH);
-    assert(strcmp(s5_ui_tr_pick("中文", "English"), "中文") == 0);
+    assert(strcmp(s5_ui_tr("t18.tab"), "测试页") == 0);
 
     /* Verify Keymap L2 action label in ZH right after boot */
     S5UiRailView rv;
@@ -4661,7 +4702,7 @@ static void test_i18n(void) {
     /* EN (1), JP (0), DE (2) MUST map to EN, and poll_tick MUST live-refresh Keymap s_act_labels! */
     s5_var_osd_lang_id_mock = 1u;
     assert(s5_ui_get_lang() == S5_LANG_EN);
-    assert(strcmp(s5_ui_tr_pick("中文", "English"), "English") == 0);
+    assert(strcmp(s5_ui_tr("t18.tab"), "Test Tab") == 0);
     s5_ui_on_poll_tick(100u);
     assert(s5_ui_collect_visible_items(km_page, km_ids, 8u) >= 2u);
     assert(strcmp(s5_ui_get_item_spec(km_ids[0])->label, "Quick Action") == 0);
@@ -4691,12 +4732,11 @@ static void test_i18n(void) {
     assert(s5_ui_set_lang_mode(99u) == S5_ERR_INVAL);
 
     /* 3. Live string formatting, dialogs, toasts, page titles, DISP full-text, L3 re-hash, and key descriptors */
-    char vbuf[64], tbuf[48];
+    char vbuf[64];
     int active = 0;
 
     /* Currently EN */
-    s5_ui_get_page_title_buf(tab, tbuf, sizeof(tbuf));
-    assert(strcmp(tbuf, "Test Tab") == 0);
+    assert(strcmp(s5_ui_get_page_title(tab), "Test Tab") == 0);
     s5_ui_format_item_value(h_tog, vbuf, sizeof(vbuf), &active);
     assert(strcmp(vbuf, "ON") == 0);
     s5_ui_format_item_value(h_enm, vbuf, sizeof(vbuf), &active);
@@ -4707,7 +4747,7 @@ static void test_i18n(void) {
     assert(strcmp(vbuf, "Run") == 0);
     assert(strcmp(s5_key_get_desc(S5_KEY_ID_FN2)->label, "Front Fn2") == 0);
 
-    /* DISP full-text on it_act (short ZH "短标" vs long EN > 24B): EN pops resolved dialog with NO \x1E/\x1F */
+    /* DISP full-text on it_act (short ZH "短标" vs long EN > 24B): EN pops resolved dialog */
     s5_ui_open(tab);
     assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1); /* row 1 */
     assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1); /* row 2 */
@@ -4715,8 +4755,6 @@ static void test_i18n(void) {
     assert(s5_ui_handle_key(S5_UI_KEY_DISP) == 1);
     assert(s5_ui_is_dialog_open() == 1);
     assert(strstr(s5_ui_get_active_dialog()->message, "VeryLongEnglishLabelExceeding24Chars") != NULL);
-    assert(strchr(s5_ui_get_active_dialog()->message, S5_TR_PREFIX_CH) == NULL);
-    assert(strchr(s5_ui_get_active_dialog()->message, S5_TR_SEP_CH) == NULL);
     assert(strcmp(s5_ui_get_active_dialog()->btn_labels[0], "Close") == 0);
     s5_ui_close_dialog();
 
@@ -4736,13 +4774,13 @@ static void test_i18n(void) {
     assert(s5_ui_is_dialog_open() == 0);
     assert(strcmp(s5_ui_get_active_toast(), "当前文本已完整显示") == 0);
 
-    s5_ui_toast(S5_TR("中文提示", "English Toast"), 1000u);
+    s5_ui_toast("t18.toast", 1000u);
     assert(strcmp(s5_ui_get_active_toast(), "中文提示") == 0);
     assert(s5_ui_set_lang_mode(S5_LANG_MODE_EN) == S5_OK);
-    s5_ui_toast(S5_TR("中文提示", "English Toast"), 1000u);
+    s5_ui_toast("t18.toast", 1000u);
     assert(strcmp(s5_ui_get_active_toast(), "English Toast") == 0);
 
-    S5UiDialogSpec dlg = { .message = S5_TR("内容", "Body") };
+    S5UiDialogSpec dlg = { .message = "t18.body" };
     assert(s5_ui_show_dialog(&dlg) == 0);
     assert(strcmp(s5_ui_get_active_dialog()->title, "Notice") == 0);
     assert(strcmp(s5_ui_get_active_dialog()->message, "Body") == 0);
@@ -4751,8 +4789,7 @@ static void test_i18n(void) {
 
     /* Switch live to ZH -> all values immediately reflect Chinese */
     assert(s5_ui_set_lang_mode(S5_LANG_MODE_ZH) == S5_OK);
-    s5_ui_get_page_title_buf(tab, tbuf, sizeof(tbuf));
-    assert(strcmp(tbuf, "测试页") == 0);
+    assert(strcmp(s5_ui_get_page_title(tab), "测试页") == 0);
     s5_ui_format_item_value(h_tog, vbuf, sizeof(vbuf), &active);
     assert(strcmp(vbuf, "开启") == 0);
     s5_ui_format_item_value(h_enm, vbuf, sizeof(vbuf), &active);
@@ -4763,7 +4800,7 @@ static void test_i18n(void) {
     assert(strcmp(vbuf, "执行") == 0);
     assert(strcmp(s5_key_get_desc(S5_KEY_ID_FN2)->label, "前Fn2键") == 0);
 
-    /* 4. S5UiSvc v1 vs v2 compatibility in s5_plugin_bind_api() & S5_UI_L / S5_API_L macros */
+    /* 4. S5UiSvc v1 vs v2 compatibility in s5_plugin_bind_api() & S5_UI_REG_TR/TR / S5_API_REG_TR/TR */
     memset(&m_i18n_sys_v1, 0, sizeof(m_i18n_sys_v1));
     memset(&m_i18n_hook_v1, 0, sizeof(m_i18n_hook_v1));
     memset(&m_i18n_ui_svc, 0, sizeof(m_i18n_ui_svc));
@@ -4771,12 +4808,13 @@ static void test_i18n(void) {
     m_i18n_sys_v1.struct_size = (uint32_t)(offsetof(S5SysSvc, hw_cold_reboot) + sizeof(m_i18n_sys_v1.hw_cold_reboot));
     m_i18n_hook_v1.version = 1u;
     m_i18n_hook_v1.struct_size = (uint32_t)sizeof(S5HookSvc);
-    /* v1 Core: struct_size stops at close -> bind succeeds, ui_get_lang==NULL, macros fall back cleanly to ZH */
+    /* v1 Core: struct_size stops at close -> bind succeeds, ui_tr==NULL, macros passthrough key cleanly */
     m_i18n_ui_svc.version = 1u;
     m_i18n_ui_svc.struct_size = (uint32_t)(offsetof(S5UiSvc, close) + sizeof(m_i18n_ui_svc.close));
     m_i18n_ui_svc.toast = s5_ui_toast;
     m_i18n_ui_svc.get_lang = s5_ui_get_lang;
-    m_i18n_ui_svc.tr_pick = s5_ui_tr_pick;
+    m_i18n_ui_svc.register_translations = s5_ui_register_translations;
+    m_i18n_ui_svc.tr = s5_ui_tr;
     S5PluginCtx pctx = {
         .abi_major = S5_PLUGIN_ABI_MAJOR, .abi_minor = 0u, .plugin_slot = 0,
         .plugin_name = "i18ntst.s5p", .query_service = m_i18n_query_svc,
@@ -4784,18 +4822,26 @@ static void test_i18n(void) {
     S5CoreApi bound;
     assert(s5_ui_set_lang_mode(S5_LANG_MODE_EN) == S5_OK);
     assert(s5_plugin_bind_api(&pctx, &bound) == 0);
-    assert(bound.ui_toast == s5_ui_toast && bound.ui_get_lang == NULL);
-    assert(strcmp(S5_UI_L(&m_i18n_ui_svc, "中", "EN"), "中") == 0);
-    assert(strcmp(S5_API_L(&bound, "中", "EN"), "中") == 0);
-    /* v2 Core: full struct_size -> binds ui_get_lang/tr_pick, macros return EN */
+    assert(bound.ui_toast == s5_ui_toast && bound.ui_get_lang == NULL && bound.ui_tr == NULL);
+    assert(S5_UI_REG_TR(&m_i18n_ui_svc, k_test_i18n_tr) == 0);
+    assert(S5_API_REG_TR(&bound, k_test_i18n_tr) == 0);
+    assert(strcmp(S5_UI_TR(&m_i18n_ui_svc, "t18.tab"), "t18.tab") == 0);
+    assert(strcmp(S5_API_TR(&bound, "t18.tab"), "t18.tab") == 0);
+    /* v2 Core: full struct_size -> binds ui_get_lang/register_translations/tr, resolves EN & ZH */
     m_i18n_ui_svc.version = 2u;
     m_i18n_ui_svc.struct_size = (uint32_t)sizeof(S5UiSvc);
     m_i18n_ui_svc.get_lang_mode = s5_ui_get_lang_mode;
     m_i18n_ui_svc.set_lang_mode = s5_ui_set_lang_mode;
     assert(s5_plugin_bind_api(&pctx, &bound) == 0);
-    assert(bound.ui_get_lang == s5_ui_get_lang && bound.ui_tr_pick == s5_ui_tr_pick);
-    assert(strcmp(S5_UI_L(&m_i18n_ui_svc, "中", "EN"), "EN") == 0);
-    assert(strcmp(S5_API_L(&bound, "中", "EN"), "EN") == 0);
+    assert(bound.ui_get_lang == s5_ui_get_lang && bound.ui_tr == s5_ui_tr &&
+           bound.ui_register_translations == s5_ui_register_translations);
+    assert(S5_UI_REG_TR(&m_i18n_ui_svc, k_test_i18n_tr) == S5_OK);
+    assert(S5_API_REG_TR(&bound, k_test_i18n_tr) == S5_OK);
+    assert(strcmp(S5_UI_TR(&m_i18n_ui_svc, "t18.tab"), "Test Tab") == 0);
+    assert(strcmp(S5_API_TR(&bound, "t18.tab"), "Test Tab") == 0);
+    assert(s5_ui_set_lang_mode(S5_LANG_MODE_ZH) == S5_OK);
+    assert(strcmp(S5_UI_TR(&m_i18n_ui_svc, "t18.tab"), "测试页") == 0);
+    assert(strcmp(S5_API_TR(&bound, "t18.tab"), "测试页") == 0);
 
     /* 5. KV persistence across simulated reboot & Reset Defaults -> AUTO (+ Keymap label refresh) */
     assert(s5_ui_set_lang_mode(S5_LANG_MODE_EN) == S5_OK);
@@ -4806,6 +4852,7 @@ static void test_i18n(void) {
     s5_kv_init(0u);
     s5_key_init();
     s5_ui_init();
+    assert(s5_ui_register_translations(k_test_i18n_tr, S5_TR_COUNT(k_test_i18n_tr)) == S5_OK);
     assert(s5_key_register_action(&kas) >= 0);
     assert(s5_ui_get_lang_mode() == S5_LANG_MODE_AUTO);
     s5_ui_finalize_boot();

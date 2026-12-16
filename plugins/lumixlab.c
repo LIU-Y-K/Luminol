@@ -100,6 +100,109 @@ void *memset(void *dst, int c, size_t n) {
 #define VA_FW_FS_READ               0x06432F00u /* uint32_t s5_fw_fs_read(fd, buf, flags, len, z, stat) */
 #define LAB_RX_SMALL_CAP            1024u
 
+static const S5TrEntry k_lab_tr[] = {
+    TRANSLATION("lab.dlg_net_title",      S5_LANG_ZH, "需要 NET 底座固件"),
+    TRANSLATION("lab.dlg_net_title",      S5_LANG_EN, "NET Base Firmware Required"),
+    TRANSLATION("lab.dlg_net_msg",        S5_LANG_ZH, "当前为普通基座，无 CPU3 网络桥接\nBLE/Wi-Fi 需刷入 NET 底座固件:\nS5___V29_DEVKIT_NET.bin"),
+    TRANSLATION("lab.dlg_net_msg",        S5_LANG_EN, "Standard base has no CPU3 net bridge.\nFlash NET base for BLE/Wi-Fi:\nS5___V29_DEVKIT_NET.bin"),
+    TRANSLATION("lab.btn_ok",             S5_LANG_ZH, "知道了"),
+    TRANSLATION("lab.btn_ok",             S5_LANG_EN, "OK"),
+    TRANSLATION("lab.toast_need_net",     S5_LANG_ZH, "需要刷入 NET 底座固件"),
+    TRANSLATION("lab.toast_need_net",     S5_LANG_EN, "NET base firmware required"),
+    TRANSLATION("lab.toast_usbc_need_net", S5_LANG_ZH, "USB-C已开(BLE/热点需NET底座)"),
+    TRANSLATION("lab.toast_usbc_need_net", S5_LANG_EN, "USB-C ON (BLE/AP needs NET base)"),
+    TRANSLATION("lab.toast_usbc_ble_fail", S5_LANG_ZH, "USB-C已开，BLE失败(请关原厂蓝牙)"),
+    TRANSLATION("lab.toast_usbc_ble_fail", S5_LANG_EN, "USB-C ON, BLE failed (disable stock BT)"),
+    TRANSLATION("lab.toast_lab_on",       S5_LANG_ZH, "LUMIX Lab已开(重插USB生效)"),
+    TRANSLATION("lab.toast_lab_on",       S5_LANG_EN, "LUMIX Lab ON (replug USB)"),
+    TRANSLATION("lab.toast_lab_off",      S5_LANG_ZH, "已恢复原厂USB/DevLink"),
+    TRANSLATION("lab.toast_lab_off",      S5_LANG_EN, "Restored stock USB/DevLink"),
+    TRANSLATION("lab.toast_off_stock_wfbt", S5_LANG_ZH, "请先关闭原厂Wi-Fi/蓝牙"),
+    TRANSLATION("lab.toast_off_stock_wfbt", S5_LANG_EN, "Disable stock Wi-Fi/BT first"),
+    TRANSLATION("lab.toast_ble_fail_net", S5_LANG_ZH, "BLE启动失败(需NET底座)"),
+    TRANSLATION("lab.toast_ble_fail_net", S5_LANG_EN, "BLE failed (needs NET base)"),
+    TRANSLATION("lab.toast_ble_pair_on",  S5_LANG_ZH, "BLE配对广播已开(App可搜索)"),
+    TRANSLATION("lab.toast_ble_pair_on",  S5_LANG_EN, "BLE pairing ON (discoverable)"),
+    TRANSLATION("lab.toast_ble_reconn_on", S5_LANG_ZH, "BLE回连已开(新手机请清除配对)"),
+    TRANSLATION("lab.toast_ble_reconn_on", S5_LANG_EN, "BLE reconnect ON (clear for new phone)"),
+    TRANSLATION("lab.toast_ble_off",      S5_LANG_ZH, "BLE广播已关闭"),
+    TRANSLATION("lab.toast_ble_off",      S5_LANG_EN, "BLE advertising OFF"),
+    TRANSLATION("lab.toast_ap_fail_net",  S5_LANG_ZH, "热点启动失败(需NET底座)"),
+    TRANSLATION("lab.toast_ap_fail_net",  S5_LANG_EN, "AP failed (needs NET base)"),
+    TRANSLATION("lab.ap_5g_pfx",          S5_LANG_ZH, "5G热点: "),
+    TRANSLATION("lab.ap_5g_pfx",          S5_LANG_EN, "5G AP: "),
+    TRANSLATION("lab.ap_24g_pfx",         S5_LANG_ZH, "2.4G热点: "),
+    TRANSLATION("lab.ap_24g_pfx",         S5_LANG_EN, "2.4G AP: "),
+    TRANSLATION("lab.toast_ap_off",       S5_LANG_ZH, "独立热点已关闭"),
+    TRANSLATION("lab.toast_ap_off",       S5_LANG_EN, "Standalone AP OFF"),
+    TRANSLATION("lab.toast_band_fail",    S5_LANG_ZH, "频段切换失败，热点已关闭"),
+    TRANSLATION("lab.toast_band_fail",    S5_LANG_EN, "Band switch failed, AP OFF"),
+    TRANSLATION("lab.toast_band_5g",      S5_LANG_ZH, "请求5GHz (状态栏看实际频段)"),
+    TRANSLATION("lab.toast_band_5g",      S5_LANG_EN, "Requested 5GHz (check status)"),
+    TRANSLATION("lab.toast_band_24g",     S5_LANG_ZH, "已切至2.4GHz (ch6)"),
+    TRANSLATION("lab.toast_band_24g",     S5_LANG_EN, "Switched to 2.4GHz (ch6)"),
+    TRANSLATION("lab.toast_clr_ble_on",   S5_LANG_ZH, "已清除配对，BLE配对广播中"),
+    TRANSLATION("lab.toast_clr_ble_on",   S5_LANG_EN, "Pairing cleared, BLE pairing ON"),
+    TRANSLATION("lab.toast_clr_busy",     S5_LANG_ZH, "已清除配对，请关原厂Wi-Fi/蓝牙"),
+    TRANSLATION("lab.toast_clr_busy",     S5_LANG_EN, "Cleared; disable stock Wi-Fi/BT"),
+    TRANSLATION("lab.toast_clr_ble_fail", S5_LANG_ZH, "已清除配对，BLE启动失败"),
+    TRANSLATION("lab.toast_clr_ble_fail", S5_LANG_EN, "Cleared; BLE start failed"),
+    TRANSLATION("lab.item_clear_pair",    S5_LANG_ZH, "清除已配对手机"),
+    TRANSLATION("lab.item_clear_pair",    S5_LANG_EN, "Clear Paired Phone"),
+    TRANSLATION("lab.dlg_clr_msg",        S5_LANG_ZH, "将删除已保存的配对信息，\n下次需通过蓝牙重新配对。"),
+    TRANSLATION("lab.dlg_clr_msg",        S5_LANG_EN, "Saved pairing info will be deleted.\nRe-pair via Bluetooth next time."),
+    TRANSLATION("lab.btn_cancel",         S5_LANG_ZH, "取消"),
+    TRANSLATION("lab.btn_cancel",         S5_LANG_EN, "Cancel"),
+    TRANSLATION("lab.btn_clear",          S5_LANG_ZH, "清除"),
+    TRANSLATION("lab.btn_clear",          S5_LANG_EN, "Clear"),
+    TRANSLATION("lab.st_usbc_only",       S5_LANG_ZH, "仅USB-C(需NET底包)"),
+    TRANSLATION("lab.st_usbc_only",       S5_LANG_EN, "USB-C only (NET base req)"),
+    TRANSLATION("lab.st_idle_pfx",        S5_LANG_ZH, "待机 | "),
+    TRANSLATION("lab.st_idle_pfx",        S5_LANG_EN, "Idle | "),
+    TRANSLATION("lab.st_off",             S5_LANG_ZH, "未启用"),
+    TRANSLATION("lab.st_off",             S5_LANG_EN, "Off"),
+    TRANSLATION("lab.st_wait_net",        S5_LANG_ZH, "等待NET服务..."),
+    TRANSLATION("lab.st_wait_net",        S5_LANG_EN, "Wait NET..."),
+    TRANSLATION("lab.st_ap_ready",        S5_LANG_ZH, "热点就绪"),
+    TRANSLATION("lab.st_ap_ready",        S5_LANG_EN, "AP Ready"),
+    TRANSLATION("lab.st_ap_fail",         S5_LANG_ZH, "热点启动失败"),
+    TRANSLATION("lab.st_ap_fail",         S5_LANG_EN, "AP Failed"),
+    TRANSLATION("lab.st_ap_starting",     S5_LANG_ZH, "热点启动中..."),
+    TRANSLATION("lab.st_ap_starting",     S5_LANG_EN, "AP Starting..."),
+    TRANSLATION("lab.st_ble_conn",        S5_LANG_ZH, "BLE已连"),
+    TRANSLATION("lab.st_ble_conn",        S5_LANG_EN, "BLE Conn"),
+    TRANSLATION("lab.st_ble_pair",        S5_LANG_ZH, "BLE配对"),
+    TRANSLATION("lab.st_ble_pair",        S5_LANG_EN, "BLE Pair"),
+    TRANSLATION("lab.st_ble_reconn_s",    S5_LANG_ZH, "BLE回连"),
+    TRANSLATION("lab.st_ble_reconn_s",    S5_LANG_EN, "BLE Reconn"),
+    TRANSLATION("lab.st_bt_busy",         S5_LANG_ZH, "蓝牙忙"),
+    TRANSLATION("lab.st_bt_busy",         S5_LANG_EN, "BT Busy"),
+    TRANSLATION("lab.st_ble_pairing",     S5_LANG_ZH, "BLE配对中"),
+    TRANSLATION("lab.st_ble_pairing",     S5_LANG_EN, "BLE Pairing"),
+    TRANSLATION("lab.st_ble_reconn",      S5_LANG_ZH, "BLE等待回连"),
+    TRANSLATION("lab.st_ble_reconn",      S5_LANG_EN, "BLE Reconn"),
+    TRANSLATION("lab.st_ble_ready",       S5_LANG_ZH, "BLE就绪"),
+    TRANSLATION("lab.st_ble_ready",       S5_LANG_EN, "BLE Ready"),
+    TRANSLATION("lab.st_off_stock_bt",    S5_LANG_ZH, "请关原厂蓝牙"),
+    TRANSLATION("lab.st_off_stock_bt",    S5_LANG_EN, "Off Stock BT"),
+    TRANSLATION("lab.st_ble_fail",        S5_LANG_ZH, "BLE失败"),
+    TRANSLATION("lab.st_ble_fail",        S5_LANG_EN, "BLE Fail"),
+    TRANSLATION("lab.st_bt_starting",     S5_LANG_ZH, "蓝牙启动中..."),
+    TRANSLATION("lab.st_bt_starting",     S5_LANG_EN, "BT Starting..."),
+    TRANSLATION("lab.st_unpaired",        S5_LANG_ZH, "未配对"),
+    TRANSLATION("lab.st_unpaired",        S5_LANG_EN, "Unpaired"),
+    TRANSLATION("lab.item_ble",           S5_LANG_ZH, "BLE自动配对广播"),
+    TRANSLATION("lab.item_ble",           S5_LANG_EN, "BLE Auto Pairing"),
+    TRANSLATION("lab.item_ap",            S5_LANG_ZH, "独立热点"),
+    TRANSLATION("lab.item_ap",            S5_LANG_EN, "Standalone AP"),
+    TRANSLATION("lab.item_ap_5g",         S5_LANG_ZH, "5GHz高速热点"),
+    TRANSLATION("lab.item_ap_5g",         S5_LANG_EN, "5GHz High-Speed AP"),
+    TRANSLATION("lab.item_wifi_creds",    S5_LANG_ZH, "热点名称/密码"),
+    TRANSLATION("lab.item_wifi_creds",    S5_LANG_EN, "AP SSID / Password"),
+    TRANSLATION("lab.item_status",        S5_LANG_ZH, "运行状态"),
+    TRANSLATION("lab.item_status",        S5_LANG_EN, "Status"),
+};
+
 typedef uint32_t (*usb_pid_fn)(void);
 typedef void     (*ptp_msg_fn)(S5PtpMsg *msg);
 typedef void     (*usb_evt_fn)(uint32_t a0, uint32_t a1, uint32_t msg_id, void *param, uint32_t a4);
@@ -1737,10 +1840,9 @@ static void lab_show_need_net_dialog(void) {
     if (!s_api) return;
     if (s_api->ui_is_open && s_api->ui_is_open() && s_api->ui_show_dialog) {
         S5UiDialogSpec dlg = {
-            .title       = S5_TR("需要 NET 底座固件", "NET Base Firmware Required"),
-            .message     = S5_TR("当前为普通基座，无 CPU3 网络桥接\nBLE/Wi-Fi 需刷入 NET 底座固件:\nS5___V29_DEVKIT_NET.bin",
-                                 "Standard base has no CPU3 net bridge.\nFlash NET base for BLE/Wi-Fi:\nS5___V29_DEVKIT_NET.bin"),
-            .btn_left    = S5_TR("知道了", "OK"),
+            .title       = "lab.dlg_net_title",
+            .message     = "lab.dlg_net_msg",
+            .btn_left    = "lab.btn_ok",
             .btn_right   = 0,
             .default_btn = 0u,
             .ctx         = 0,
@@ -1748,7 +1850,7 @@ static void lab_show_need_net_dialog(void) {
         };
         (void)s_api->ui_show_dialog(&dlg);
     } else if (s_api->ui_toast) {
-        s_api->ui_toast(S5_TR("需要刷入 NET 底座固件", "NET base firmware required"), 2200u);
+        s_api->ui_toast("lab.toast_need_net", 2200u);
     }
 }
 
@@ -1787,13 +1889,11 @@ static void lab_set_enable(void *ctx, int32_t new_val) {
     if (from_ui) {
         s_api->ui_invalidate();
         if (ble_warn == 2)
-            s_api->ui_toast(S5_TR("USB-C已开(BLE/热点需NET底座)", "USB-C ON (BLE/AP needs NET base)"), 2200u);
+            s_api->ui_toast("lab.toast_usbc_need_net", 2200u);
         else if (ble_warn == 1)
-            s_api->ui_toast(S5_TR("USB-C已开，BLE失败(请关原厂蓝牙)", "USB-C ON, BLE failed (disable stock BT)"), 1800u);
+            s_api->ui_toast("lab.toast_usbc_ble_fail", 1800u);
         else
-            s_api->ui_toast(s_enable_lab
-                ? S5_TR("LUMIX Lab已开(重插USB生效)", "LUMIX Lab ON (replug USB)")
-                : S5_TR("已恢复原厂USB/DevLink", "Restored stock USB/DevLink"), 1600u);
+            s_api->ui_toast(s_enable_lab ? "lab.toast_lab_on" : "lab.toast_lab_off", 1600u);
     }
 }
 
@@ -1814,12 +1914,12 @@ static void lab_set_ble(void *ctx, int32_t new_val) {
                 lab_show_need_net_dialog();
             } else if (rc != 0) {
                 s_api->ui_toast((rc == S5_NET_ERR_BUSY)
-                    ? S5_TR("请先关闭原厂Wi-Fi/蓝牙", "Disable stock Wi-Fi/BT first")
-                    : S5_TR("BLE启动失败(需NET底座)", "BLE failed (needs NET base)"), 1800u);
+                    ? "lab.toast_off_stock_wfbt"
+                    : "lab.toast_ble_fail_net", 1800u);
             } else if (pair_mode) {
-                s_api->ui_toast(S5_TR("BLE配对广播已开(App可搜索)", "BLE pairing ON (discoverable)"), 1800u);
+                s_api->ui_toast("lab.toast_ble_pair_on", 1800u);
             } else {
-                s_api->ui_toast(S5_TR("BLE回连已开(新手机请清除配对)", "BLE reconnect ON (clear for new phone)"), 1800u);
+                s_api->ui_toast("lab.toast_ble_reconn_on", 1800u);
             }
         }
     } else {
@@ -1827,7 +1927,7 @@ static void lab_set_ble(void *ctx, int32_t new_val) {
         (void)lab_ble_set_active(&s_ble, 0, 0u);
         if (from_ui) {
             s_api->ui_invalidate();
-            s_api->ui_toast(S5_TR("BLE广播已关闭", "BLE advertising OFF"), 1400u);
+            s_api->ui_toast("lab.toast_ble_off", 1400u);
         }
     }
 }
@@ -1844,8 +1944,8 @@ static void lab_set_ap(void *ctx, int32_t new_val) {
                 lab_show_need_net_dialog();
             else
                 s_api->ui_toast((rc == -4)
-                    ? S5_TR("请先关闭原厂Wi-Fi/蓝牙", "Disable stock Wi-Fi/BT first")
-                    : S5_TR("热点启动失败(需NET底座)", "AP failed (needs NET base)"), 1800u);
+                    ? "lab.toast_off_stock_wfbt"
+                    : "lab.toast_ap_fail_net", 1800u);
         }
         return;
     }
@@ -1856,13 +1956,12 @@ static void lab_set_ap(void *ctx, int32_t new_val) {
             char msg[48];
             uint32_t mp = 0u;
             msg[0] = '\0';
-            lab_append_str(msg, &mp, sizeof(msg), s_ap_5g
-                ? S5_API_L(s_api, "5G热点: ", "5G AP: ")
-                : S5_API_L(s_api, "2.4G热点: ", "2.4G AP: "));
+            lab_append_str(msg, &mp, sizeof(msg),
+                S5_API_TR(s_api, s_ap_5g ? "lab.ap_5g_pfx" : "lab.ap_24g_pfx"));
             lab_append_str(msg, &mp, sizeof(msg), s_ble.wifi_ssid);
             s_api->ui_toast(msg, 1800u);
         } else {
-            s_api->ui_toast(S5_TR("独立热点已关闭", "Standalone AP OFF"), 1800u);
+            s_api->ui_toast("lab.toast_ap_off", 1800u);
         }
     }
 }
@@ -1889,11 +1988,9 @@ static void lab_set_ap_5g(void *ctx, int32_t new_val) {
     if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
         s_api->ui_invalidate();
         if (!ap_ok)
-            s_api->ui_toast(S5_TR("频段切换失败，热点已关闭", "Band switch failed, AP OFF"), 1800u);
+            s_api->ui_toast("lab.toast_band_fail", 1800u);
         else
-            s_api->ui_toast(s_ap_5g
-                ? S5_TR("请求5GHz (状态栏看实际频段)", "Requested 5GHz (check status)")
-                : S5_TR("已切至2.4GHz (ch6)", "Switched to 2.4GHz (ch6)"), 1600u);
+            s_api->ui_toast(s_ap_5g ? "lab.toast_band_5g" : "lab.toast_band_24g", 1600u);
     }
 }
 
@@ -1908,14 +2005,14 @@ static void lab_fmt_status(void *ctx, char *buf, uint32_t cap) {
     if (!s_enable_lab && !s_enable_ap && !s_ble.bt_active) {
         S5NetStatus nst;
         if (s_api && s_api->net_get_status && s_api->net_get_status(&nst) == S5_NET_ERR_NO_DAEMON) {
-            lab_append_str(buf, &p, cap, S5_API_L(s_api, "仅USB-C(需NET底包)", "USB-C only (NET base req)"));
+            lab_append_str(buf, &p, cap, S5_API_TR(s_api, "lab.st_usbc_only"));
             return;
         }
         if (s_ble.paired_phone[0]) {
-            lab_append_str(buf, &p, cap, S5_API_L(s_api, "待机 | ", "Idle | "));
+            lab_append_str(buf, &p, cap, S5_API_TR(s_api, "lab.st_idle_pfx"));
             lab_append_str(buf, &p, cap, s_ble.paired_phone);
         } else {
-            lab_append_str(buf, &p, cap, S5_API_L(s_api, "未启用", "Off"));
+            lab_append_str(buf, &p, cap, S5_API_TR(s_api, "lab.st_off"));
         }
         return;
     }
@@ -1935,9 +2032,8 @@ static void lab_fmt_status(void *ctx, char *buf, uint32_t cap) {
         }
 #endif
         if (got_net && !nst.linux_ready) {
-            lab_append_str(buf, &p, cap, p
-                ? S5_API_L(s_api, " | 等待NET服务...", " | Wait NET...")
-                : S5_API_L(s_api, "等待NET服务...", "Wait NET..."));
+            if (p) lab_append_str(buf, &p, cap, " | ");
+            lab_append_str(buf, &p, cap, S5_API_TR(s_api, "lab.st_wait_net"));
         } else if (got_net && nst.wifi_up) {
             if (p) lab_append_str(buf, &p, cap, " | ");
             if (ab == 5u || ab == 2u) {
@@ -1946,26 +2042,25 @@ static void lab_fmt_status(void *ctx, char *buf, uint32_t cap) {
                 if (asec == 1u)      lab_append_str(buf, &p, cap, " WPA2");
                 else if (asec >= 2u) lab_append_str(buf, &p, cap, " WPA3");
             } else {
-                lab_append_str(buf, &p, cap, S5_API_L(s_api, "热点就绪", "AP Ready"));
+                lab_append_str(buf, &p, cap, S5_API_TR(s_api, "lab.st_ap_ready"));
             }
         } else {
-            lab_append_str(buf, &p, cap, (ast == 3u)
-                ? (p ? S5_API_L(s_api, " | 热点启动失败", " | AP Failed")
-                     : S5_API_L(s_api, "热点启动失败", "AP Failed"))
-                : (p ? S5_API_L(s_api, " | 热点启动中...", " | AP Starting...")
-                     : S5_API_L(s_api, "热点启动中...", "AP Starting...")));
+            if (p) lab_append_str(buf, &p, cap, " | ");
+            lab_append_str(buf, &p, cap, S5_API_TR(s_api, (ast == 3u) ? "lab.st_ap_fail" : "lab.st_ap_starting"));
         }
         if (s_ble.bt_active) {
             S5BtStatus bst;
             if (s_ble.ble_connected) {
-                lab_append_str(buf, &p, cap, S5_API_L(s_api, " | BLE已连", " | BLE Conn"));
+                lab_append_str(buf, &p, cap, " | ");
+                lab_append_str(buf, &p, cap, S5_API_TR(s_api, "lab.st_ble_conn"));
             } else if (s_api && s_api->bt_get_status && s_api->bt_get_status(&bst) == 0) {
-                if (bst.ready && bst.advertising)
-                    lab_append_str(buf, &p, cap, s_ble.adv_pairing
-                        ? S5_API_L(s_api, " | BLE配对", " | BLE Pair")
-                        : S5_API_L(s_api, " | BLE回连", " | BLE Reconn"));
-                else if (bst.last_err == S5_BT_ERR_BUSY)
-                    lab_append_str(buf, &p, cap, S5_API_L(s_api, " | 蓝牙忙", " | BT Busy"));
+                if (bst.ready && bst.advertising) {
+                    lab_append_str(buf, &p, cap, " | ");
+                    lab_append_str(buf, &p, cap, S5_API_TR(s_api, s_ble.adv_pairing ? "lab.st_ble_pair" : "lab.st_ble_reconn_s"));
+                } else if (bst.last_err == S5_BT_ERR_BUSY) {
+                    lab_append_str(buf, &p, cap, " | ");
+                    lab_append_str(buf, &p, cap, S5_API_TR(s_api, "lab.st_bt_busy"));
+                }
             }
         }
     } else if (s_ble.bt_active) {
@@ -1973,53 +2068,38 @@ static void lab_fmt_status(void *ctx, char *buf, uint32_t cap) {
         int lready = (s_api && s_api->net_get_status && s_api->net_get_status(&nst) == 0 && nst.linux_ready);
         S5BtStatus bst;
         if (!lready) {
-            lab_append_str(buf, &p, cap, p
-                ? S5_API_L(s_api, " | 等待NET服务...", " | Wait NET...")
-                : S5_API_L(s_api, "等待NET服务...", "Wait NET..."));
+            if (p) lab_append_str(buf, &p, cap, " | ");
+            lab_append_str(buf, &p, cap, S5_API_TR(s_api, "lab.st_wait_net"));
         } else if (s_ble.ble_connected) {
-            lab_append_str(buf, &p, cap, p
-                ? S5_API_L(s_api, " | BLE已连", " | BLE Conn")
-                : S5_API_L(s_api, "BLE已连", "BLE Conn"));
+            if (p) lab_append_str(buf, &p, cap, " | ");
+            lab_append_str(buf, &p, cap, S5_API_TR(s_api, "lab.st_ble_conn"));
             if (s_ble.paired_phone[0]) {
                 lab_append_str(buf, &p, cap, ":");
                 lab_append_str(buf, &p, cap, s_ble.paired_phone);
             }
         } else if (s_api && s_api->bt_get_status && s_api->bt_get_status(&bst) == 0) {
+            if (p) lab_append_str(buf, &p, cap, " | ");
             if (bst.ready && bst.advertising) {
-                lab_append_str(buf, &p, cap, s_ble.adv_pairing
-                    ? (p ? S5_API_L(s_api, " | BLE配对中", " | BLE Pairing")
-                         : S5_API_L(s_api, "BLE配对中", "BLE Pairing"))
-                    : (p ? S5_API_L(s_api, " | BLE等待回连", " | BLE Reconn")
-                         : S5_API_L(s_api, "BLE等待回连", "BLE Reconn")));
+                lab_append_str(buf, &p, cap, S5_API_TR(s_api, s_ble.adv_pairing ? "lab.st_ble_pairing" : "lab.st_ble_reconn"));
             } else if (bst.ready) {
-                lab_append_str(buf, &p, cap, p
-                    ? S5_API_L(s_api, " | BLE就绪", " | BLE Ready")
-                    : S5_API_L(s_api, "BLE就绪", "BLE Ready"));
+                lab_append_str(buf, &p, cap, S5_API_TR(s_api, "lab.st_ble_ready"));
             } else if (bst.last_err == S5_BT_ERR_BUSY) {
-                lab_append_str(buf, &p, cap, p
-                    ? S5_API_L(s_api, " | 请关原厂蓝牙", " | Off Stock BT")
-                    : S5_API_L(s_api, "请关原厂蓝牙", "Off Stock BT"));
+                lab_append_str(buf, &p, cap, S5_API_TR(s_api, "lab.st_off_stock_bt"));
             } else if (bst.last_err != 0) {
-                lab_append_str(buf, &p, cap, p
-                    ? S5_API_L(s_api, " | BLE失败", " | BLE Fail")
-                    : S5_API_L(s_api, "BLE失败", "BLE Fail"));
+                lab_append_str(buf, &p, cap, S5_API_TR(s_api, "lab.st_ble_fail"));
             } else {
-                lab_append_str(buf, &p, cap, p
-                    ? S5_API_L(s_api, " | 蓝牙启动中...", " | BT Starting...")
-                    : S5_API_L(s_api, "蓝牙启动中...", "BT Starting..."));
+                lab_append_str(buf, &p, cap, S5_API_TR(s_api, "lab.st_bt_starting"));
             }
         } else {
-            lab_append_str(buf, &p, cap, p
-                ? S5_API_L(s_api, " | BLE配对中", " | BLE Pairing")
-                : S5_API_L(s_api, "BLE配对中", "BLE Pairing"));
+            if (p) lab_append_str(buf, &p, cap, " | ");
+            lab_append_str(buf, &p, cap, S5_API_TR(s_api, "lab.st_ble_pairing"));
         }
     } else if (s_ble.paired_phone[0]) {
         lab_append_str(buf, &p, cap, p ? " | " : "");
         lab_append_str(buf, &p, cap, s_ble.paired_phone);
     } else {
-        lab_append_str(buf, &p, cap, p
-            ? S5_API_L(s_api, " | 未配对", " | Unpaired")
-            : S5_API_L(s_api, "未配对", "Unpaired"));
+        if (p) lab_append_str(buf, &p, cap, " | ");
+        lab_append_str(buf, &p, cap, S5_API_TR(s_api, "lab.st_unpaired"));
     }
 }
 
@@ -2044,11 +2124,11 @@ static void lab_do_clear_pair(void) {
     if (s_api) {
         s_api->ui_invalidate();
         if (rc == 0)
-            s_api->ui_toast(S5_TR("已清除配对，BLE配对广播中", "Pairing cleared, BLE pairing ON"), 1800u);
+            s_api->ui_toast("lab.toast_clr_ble_on", 1800u);
         else
             s_api->ui_toast((rc == S5_NET_ERR_BUSY)
-                ? S5_TR("已清除配对，请关原厂Wi-Fi/蓝牙", "Cleared; disable stock Wi-Fi/BT")
-                : S5_TR("已清除配对，BLE启动失败", "Cleared; BLE start failed"), 1800u);
+                ? "lab.toast_clr_busy"
+                : "lab.toast_clr_ble_fail", 1800u);
     }
 }
 
@@ -2061,11 +2141,10 @@ static void lab_act_clear_pair(void *ctx) {
     (void)ctx;
     if (s_api && s_api->ui_show_dialog) {
         static const S5UiDialogSpec dlg = {
-            .title       = S5_TR("清除已配对手机", "Clear Paired Phone"),
-            .message     = S5_TR("将删除已保存的配对信息，\n下次需通过蓝牙重新配对。",
-                                 "Saved pairing info will be deleted.\nRe-pair via Bluetooth next time."),
-            .btn_left    = S5_TR("取消", "Cancel"),
-            .btn_right   = S5_TR("清除", "Clear"),
+            .title       = "lab.item_clear_pair",
+            .message     = "lab.dlg_clr_msg",
+            .btn_left    = "lab.btn_cancel",
+            .btn_right   = "lab.btn_clear",
             .default_btn = 0u,
             .ctx         = 0,
             .on_result   = lab_clear_pair_dlg_cb,
@@ -2085,6 +2164,7 @@ static int lab_on_register(const S5PluginCtx *ctx) {
         return -1;
     const S5CoreApi *api = &s_api_store;
     s_api            = api;
+    (void)S5_API_REG_TR(api, k_lab_tr);
     s_deinited       = 0u;
     s_kv_dirty_pair  = 0u;
     s_has_saved_uuid = 0u;
@@ -2175,37 +2255,37 @@ static int lab_on_register(const S5PluginCtx *ctx) {
             .plugin_fourcc = FOURCC_LLAB, .item_id = 2u, .kind = S5_UI_TOGGLE,
             /* Live BLE state (never persisted ON when /dev/stpbt is actually OFF!) */
             .flags = S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = S5_TR("BLE自动配对广播", "BLE Auto Pairing"),
+            .label = "lab.item_ble",
             .ctx = 0, .get_val = lab_get_ble, .set_val = lab_set_ble,
         },
         {
             .plugin_fourcc = FOURCC_LLAB, .item_id = 6u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = S5_TR("独立热点", "Standalone AP"),
+            .label = "lab.item_ap",
             .ctx = &s_enable_ap, .get_val = lab_get_i32, .set_val = lab_set_ap,
         },
         {
             .plugin_fourcc = FOURCC_LLAB, .item_id = 7u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = S5_TR("5GHz高速热点", "5GHz High-Speed AP"),
+            .label = "lab.item_ap_5g",
             .ctx = &s_ap_5g, .get_val = lab_get_i32, .set_val = lab_set_ap_5g,
         },
         {
             .plugin_fourcc = FOURCC_LLAB, .item_id = 8u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = S5_TR("热点名称/密码", "AP SSID / Password"),
+            .label = "lab.item_wifi_creds",
             .format_val = lab_fmt_wifi_creds,
         },
         {
             .plugin_fourcc = FOURCC_LLAB, .item_id = 3u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON | S5_UI_FLAG_LIVE,
             .refresh_ms = 500u,
-            .label = S5_TR("运行状态", "Status"),
+            .label = "lab.item_status",
             .format_val = lab_fmt_status,
         },
         {
             .plugin_fourcc = FOURCC_LLAB, .item_id = 5u, .kind = S5_UI_ACTION,
-            .label = S5_TR("清除已配对手机", "Clear Paired Phone"),
+            .label = "lab.item_clear_pair",
             .on_action = lab_act_clear_pair,
         },
     };

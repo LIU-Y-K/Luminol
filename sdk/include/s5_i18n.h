@@ -4,127 +4,70 @@
 #include <stdint.h>
 
 /* ============================================================================
- * Luminol Internationalization & Bilingual UI Helpers (ZH / EN)
+ * Luminol Extensible Key-Based Translation Table API (ZH / EN + Extensible)
  *
- * Design:
- *   - 3 user-selectable policy modes (persisted in Core system KV):
- *       0 = S5_LANG_MODE_AUTO (default: follow camera OSD language @ 0x0B1C3D68;
- *                              SC=6 & TC=7 -> ZH, all other languages -> EN)
- *       1 = S5_LANG_MODE_ZH   (always Simplified Chinese)
- *       2 = S5_LANG_MODE_EN   (always English)
- *   - Layer 1 (declarative static UI): S5_TR(zh, en) packs both languages into
- *     a single standard NUL-terminated C string ("\x1E" zh "\x1F" en) so
- *     existing ABI v3 structs (S5UiItemSpec / S5UiDialogSpec / S5KeyActionSpec)
- *     switch languages live with zero ABI break, zero .bss, and zero ASan risk.
- *   - Layer 2 (dynamic formatting): S5UiSvc v2 exposes get_lang() / tr_pick()
- *     (and plugin helpers S5_UI_L / S5_API_L) for runtime string composition.
+ * Usage in Core or any plugin:
+ *   1. Declare translations at the top of the file using TRANSLATION():
+ *        static const S5TrEntry k_my_tr[] = {
+ *            TRANSLATION("mymod.tab", S5_LANG_ZH, "我的插件"),
+ *            TRANSLATION("mymod.tab", S5_LANG_EN, "My Plugin"),
+ *            // Extensible to future languages (e.g. S5_LANG_JA, S5_LANG_DE...)
+ *        };
+ *   2. Register once in on_register(ctx) (auto-unregistered on hot-unload):
+ *        S5_UI_REG_TR(s_ui, k_my_tr);   // or S5_API_REG_TR(s_api, k_my_tr);
+ *   3. Pass translation keys directly to any UI API (tabs, items, enums,
+ *      int_unit, toasts, dialogs, HUD gfx_draw_text/measure_text, key actions),
+ *      or resolve dynamically via S5_UI_TR(s_ui, "key") / S5_API_TR(s_api, "key").
+ *
+ * Key naming convention (enforced by tools/check_i18n.py in build Gate 1):
+ *   - Core / SDK : "CORE.<key>"                (e.g. "CORE.settings", "CORE.on")
+ *   - Plugins    : "<short_plugin_name>.<key>" (e.g. "wfm.tab", "fl.ttl_mode")
+ *     One unique lowercase 2..8 char prefix per plugin; never "CORE." / "core.".
+ *
+ * Lookup fallback order:
+ *   (key, active_lang) -> (key, S5_LANG_EN) -> raw key passthrough.
  * ============================================================================ */
 
-/* Effective runtime language */
-#define S5_LANG_ZH          0u
-#define S5_LANG_EN          1u
+/* Extensible language ID enum (S5_LANG_EN is always the canonical fallback) */
+typedef enum {
+    S5_LANG_EN    = 0u, /* English (canonical fallback language) */
+    S5_LANG_ZH    = 1u, /* Simplified Chinese (简体中文) */
+    /* Future languages can be appended here (e.g. S5_LANG_JA = 2u, S5_LANG_DE = 3u...) */
+    S5_LANG_COUNT = 2u,
+} S5LangId;
 
-/* User-selected language policy */
-#define S5_LANG_MODE_AUTO   0u /* Follow camera system OSD language (default) */
-#define S5_LANG_MODE_ZH     1u /* Force Simplified Chinese */
-#define S5_LANG_MODE_EN     2u /* Force English */
-#define S5_LANG_MODE_COUNT  3u
+/* User language policy (persisted in Core system KV __core__/_ui.61441) */
+typedef enum {
+    S5_LANG_MODE_AUTO  = 0u, /* Default: follow camera OSD language (SC/TC -> ZH, others -> EN) */
+    S5_LANG_MODE_ZH    = 1u, /* Always Simplified Chinese */
+    S5_LANG_MODE_EN    = 2u, /* Always English */
+    S5_LANG_MODE_COUNT = 3u,
+} S5LangMode;
 
 /* Panasonic DC-S5 / DC-S5D V2.90 OSD language IDs mapped to Chinese */
 #define S5_OSD_LANG_ID_SC   6u /* Simplified Chinese (FDL bank 2) */
-#define S5_OSD_LANG_ID_TC   7u /* Traditional Chinese (FDL bank 3) -> mapped to SC */
+#define S5_OSD_LANG_ID_TC   7u /* Traditional Chinese (FDL bank 3) -> mapped to ZH */
 
-/* Non-printable ASCII sentinel delimiters for packed bilingual literals */
-#define S5_TR_PREFIX_CH     '\x1E'
-#define S5_TR_SEP_CH        '\x1F'
+/* Maximum number of registered translation tables across Core + plugins */
+#define S5_TR_MAX_TABLES    32u
+#define S5_TR_MAX_PER_TABLE 1024u
 
-/* Declarative bilingual string literal (standard single NUL-terminated C string) */
-#define S5_TR(zh, en)       "\x1E" zh "\x1F" en
+/* Single translation table entry stored in .rodata (0 heap copy, 0 .bss) */
+typedef struct S5TrEntry {
+    const char *key;   /* Stable translation key, e.g. "wfm.tab" */
+    uint8_t     lang;  /* S5LangId (S5_LANG_EN / S5_LANG_ZH / ...) */
+    uint8_t     pad[3];
+    const char *text;  /* Translated UTF-8 NUL-terminated string */
+} S5TrEntry;
 
-/* Zero-copy, lock-free, thread-safe span resolver for S5_TR() or plain UTF-8 strings */
-static inline void s5_tr_resolve_span(const char *s, uint8_t lang,
-                                      const char **out_ptr, uint32_t *out_len) {
-    if (!s) {
-        if (out_ptr) *out_ptr = "";
-        if (out_len) *out_len = 0u;
-        return;
-    }
-    if ((uint8_t)s[0] != (uint8_t)S5_TR_PREFIX_CH) {
-        uint32_t len = 0u;
-        while (s[len]) len++;
-        if (out_ptr) *out_ptr = s;
-        if (out_len) *out_len = len;
-        return;
-    }
+/* Declarative macro for defining translation entries at file top */
+#define S5_TRANSLATION(key, lang_id, text) \
+    { (key), (uint8_t)(lang_id), { 0u, 0u, 0u }, (text) }
 
-    const char *zh_ptr = s + 1;
-    uint32_t zh_len = 0u;
-    while (zh_ptr[zh_len] && (uint8_t)zh_ptr[zh_len] != (uint8_t)S5_TR_SEP_CH)
-        zh_len++;
+#ifndef TRANSLATION
+#define TRANSLATION(key, lang_id, text) S5_TRANSLATION((key), (lang_id), (text))
+#endif
 
-    if ((uint8_t)zh_ptr[zh_len] != (uint8_t)S5_TR_SEP_CH) {
-        /* Malformed S5_TR missing separator: fail safely to payload after prefix */
-        if (out_ptr) *out_ptr = zh_ptr;
-        if (out_len) *out_len = zh_len;
-        return;
-    }
-
-    const char *en_ptr = zh_ptr + zh_len + 1u;
-    uint32_t en_len = 0u;
-    while (en_ptr[en_len]) en_len++;
-
-    if (lang == S5_LANG_EN) {
-        if (en_len > 0u) {
-            if (out_ptr) *out_ptr = en_ptr;
-            if (out_len) *out_len = en_len;
-        } else {
-            if (out_ptr) *out_ptr = zh_ptr;
-            if (out_len) *out_len = zh_len;
-        }
-    } else {
-        if (zh_len > 0u) {
-            if (out_ptr) *out_ptr = zh_ptr;
-            if (out_len) *out_len = zh_len;
-        } else {
-            if (out_ptr) *out_ptr = en_ptr;
-            if (out_len) *out_len = en_len;
-        }
-    }
-}
-
-/* Copy resolved active-language string into dst[0..cap-1] preserving UTF-8 boundaries */
-static inline void s5_tr_copy(char *dst, uint32_t cap, const char *src, uint8_t lang) {
-    if (!dst || cap == 0u) return;
-    const char *ptr = "";
-    uint32_t len = 0u;
-    s5_tr_resolve_span(src, lang, &ptr, &len);
-    uint32_t n = (len < cap - 1u) ? len : (cap - 1u);
-    for (uint32_t i = 0u; i < n; ++i)
-        dst[i] = ptr[i];
-    /* If truncated mid-UTF-8 sequence, rewind to valid codepoint boundary */
-    if (n < len && n > 0u && (((uint8_t)ptr[n] & 0xC0u) == 0x80u)) {
-        while (n > 0u && (((uint8_t)dst[n - 1u] & 0xC0u) == 0x80u))
-            n--;
-        if (n > 0u && ((uint8_t)dst[n - 1u] >= 0xC0u))
-            n--;
-    }
-    dst[n] = '\0';
-}
-
-/* Append resolved active-language string to NUL-terminated dst[0..cap-1] */
-static inline void s5_tr_cat(char *dst, uint32_t cap, const char *src, uint8_t lang) {
-    if (!dst || !src || cap == 0u) return;
-    uint32_t cur = 0u;
-    while (cur < cap && dst[cur]) cur++;
-    if (cur >= cap) return;
-    s5_tr_copy(dst + cur, cap - cur, src, lang);
-}
-
-/* Pick between two plain UTF-8 literals according to active language */
-static inline const char *s5_tr_pick(uint8_t lang, const char *zh, const char *en) {
-    if (lang == S5_LANG_EN)
-        return (en && en[0]) ? en : (zh ? zh : "");
-    return (zh && zh[0]) ? zh : (en ? en : "");
-}
+#define S5_TR_COUNT(arr) ((uint32_t)(sizeof(arr) / sizeof((arr)[0])))
 
 #endif /* S5_I18N_H */

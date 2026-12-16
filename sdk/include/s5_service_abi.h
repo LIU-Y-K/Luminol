@@ -152,11 +152,12 @@ typedef struct {
     int        (*is_open)(void);
     void       (*open)(S5UiHandle page);
     void       (*close)(int save_cfg);
-    /* v2 extensions (i18n — backward-compatible via struct_size) */
+    /* v2 extensions (i18n translation table — backward-compatible via struct_size) */
     uint8_t     (*get_lang)(void);
     uint8_t     (*get_lang_mode)(void);
     int         (*set_lang_mode)(uint8_t mode);
-    const char *(*tr_pick)(const char *zh, const char *en);
+    int         (*register_translations)(const S5TrEntry *entries, uint32_t count);
+    const char *(*tr)(const char *key);
 } S5UiSvc;
 
 /* --- 8. Physical Key Interception & Rebindable Action Registry --- */

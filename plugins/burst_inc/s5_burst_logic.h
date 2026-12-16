@@ -432,7 +432,7 @@ static inline void burst_format_session_summary_lang(const BurstSession *s, char
     if (!buf || cap == 0u) return;
     buf[0] = '\0';
     if (!s || s->interval_cnt == 0u) {
-        (void)s5_strcpy_lim(buf, s5_tr_pick(lang, "尚未拍摄连拍", "No burst yet"), cap);
+        (void)s5_strcpy_lim(buf, (lang == S5_LANG_ZH) ? "尚未拍摄连拍" : "No burst yet", cap);
         return;
     }
     uint32_t pos = 0u;
@@ -442,7 +442,7 @@ static inline void burst_format_session_summary_lang(const BurstSession *s, char
     burst_append_ms_1dec(buf, &pos, cap, avg_us);
     s5_str_append(buf, &pos, cap, "ms (");
     if (s->mode == BURST_MODE_STOCK) {
-        s5_str_append(buf, &pos, cap, s5_tr_pick(lang, "原厂", "Stock "));
+        s5_str_append(buf, &pos, cap, (lang == S5_LANG_ZH) ? "原厂" : "Stock ");
         s5_str_append_u32(buf, &pos, cap, s->orig_vd);
         s5_str_append(buf, &pos, cap, "VD");
     } else {

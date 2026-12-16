@@ -496,6 +496,7 @@ def main() -> None:
     # Text rendering now uses Panasonic's native 10 MiB FDL vector font engine (05_postboot1 @ 0x072A09B7);
     # no embedded 536 KB TTF font pack is compiled into S5_DK.BIN (--font is kept as a harmless no-op).
     print("[PASS] Font backend: Native DC-S5 V2.90 FDL vector font (0 B embedded .rodata, 0 B glyph cache .bss)")
+    subprocess.run([sys.executable, str(DEVKIT_ROOT / "tools" / "check_i18n.py")], check=True)
 
     # GATE 2: Tier 1 Host-Native Unit Tests
     print("\n--- [Gate 2] Tier 1 Host-Native Unit Tests (Hooks + KV Store + UI Framework + Live Refresh) ---")

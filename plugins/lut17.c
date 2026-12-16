@@ -25,6 +25,109 @@
 
 #define FOURCC_LUT17           0x3731544Cu /* "LT17" */
 
+static const S5TrEntry k_lut_tr[] = {
+    /* Menu items & key actions */
+    TRANSLATION("lut.item.enable",          S5_LANG_ZH, "启用直出LUT"),
+    TRANSLATION("lut.item.enable",          S5_LANG_EN, "Enable SOOC LUT"),
+    TRANSLATION("lut.item.mode",            S5_LANG_ZH, "当前LUT"),
+    TRANSLATION("lut.item.mode",            S5_LANG_EN, "Active LUT"),
+    TRANSLATION("lut.item.strength",        S5_LANG_ZH, "LUT强度"),
+    TRANSLATION("lut.item.strength",        S5_LANG_EN, "LUT Strength"),
+    TRANSLATION("lut.item.dither",          S5_LANG_ZH, "Bayer防断层"),
+    TRANSLATION("lut.item.dither",          S5_LANG_EN, "Bayer Dither"),
+    TRANSLATION("lut.item.style",           S5_LANG_ZH, "生效格调"),
+    TRANSLATION("lut.item.style",           S5_LANG_EN, "Apply Style"),
+    TRANSLATION("lut.item.lv",              S5_LANG_ZH, "实时预览"),
+    TRANSLATION("lut.item.lv",              S5_LANG_EN, "Live Preview"),
+    TRANSLATION("lut.item.stamp",           S5_LANG_ZH, "时间水印"),
+    TRANSLATION("lut.item.stamp",           S5_LANG_EN, "Date Stamp"),
+    TRANSLATION("lut.item.stamp_sz",        S5_LANG_ZH, "水印大小"),
+    TRANSLATION("lut.item.stamp_sz",        S5_LANG_EN, "Stamp Size"),
+    TRANSLATION("lut.item.status",          S5_LANG_ZH, "运行状态"),
+    TRANSLATION("lut.item.status",          S5_LANG_EN, "Status"),
+    TRANSLATION("lut.item.smp",             S5_LANG_ZH, "多核SMP加速"),
+    TRANSLATION("lut.item.smp",             S5_LANG_EN, "Multi-Core SMP"),
+    TRANSLATION("lut.item.picker",          S5_LANG_ZH, "快捷选择器"),
+    TRANSLATION("lut.item.picker",          S5_LANG_EN, "Quick Picker"),
+    TRANSLATION("lut.item.rescan",          S5_LANG_ZH, "刷新LUT列表"),
+    TRANSLATION("lut.item.rescan",          S5_LANG_EN, "Rescan LUTs"),
+    TRANSLATION("lut.act.picker",           S5_LANG_ZH, "LUT 快捷选择器"),
+    TRANSLATION("lut.act.picker",           S5_LANG_EN, "LUT Quick Picker"),
+    /* Apply Style, Stamp Size & Picker Key enum labels */
+    TRANSLATION("lut.style.vlog_custom",    S5_LANG_ZH, "仅V-Log/自定"),
+    TRANSLATION("lut.style.vlog_custom",    S5_LANG_EN, "V-Log / Custom"),
+    TRANSLATION("lut.style.all",            S5_LANG_ZH, "全部照片格调"),
+    TRANSLATION("lut.style.all",            S5_LANG_EN, "All Styles"),
+    TRANSLATION("lut.style.match",          S5_LANG_ZH, "匹配当前格调"),
+    TRANSLATION("lut.style.match",          S5_LANG_EN, "Match Style"),
+    TRANSLATION("lut.stsz.small",           S5_LANG_ZH, "小"),
+    TRANSLATION("lut.stsz.small",           S5_LANG_EN, "Small"),
+    TRANSLATION("lut.stsz.medium",          S5_LANG_ZH, "中"),
+    TRANSLATION("lut.stsz.medium",          S5_LANG_EN, "Medium"),
+    TRANSLATION("lut.stsz.large",           S5_LANG_ZH, "大"),
+    TRANSLATION("lut.stsz.large",           S5_LANG_EN, "Large"),
+    TRANSLATION("lut.key.af_mode",          S5_LANG_ZH, "对焦点键"),
+    TRANSLATION("lut.key.af_mode",          S5_LANG_EN, "AF Mode Key"),
+    TRANSLATION("lut.key.fn1",              S5_LANG_ZH, "Fn1(删除键)"),
+    TRANSLATION("lut.key.fn1",              S5_LANG_EN, "Fn1 (Delete)"),
+    TRANSLATION("lut.key.fn2",              S5_LANG_ZH, "Fn2(前键)"),
+    TRANSLATION("lut.key.fn2",              S5_LANG_EN, "Fn2 (Front)"),
+    TRANSLATION("lut.key.disp",             S5_LANG_ZH, "DISP键"),
+    TRANSLATION("lut.key.disp",             S5_LANG_EN, "DISP Key"),
+    TRANSLATION("lut.key.off",              S5_LANG_ZH, "关闭"),
+    TRANSLATION("lut.key.off",              S5_LANG_EN, "OFF"),
+    TRANSLATION("lut.key.combo",            S5_LANG_ZH, "组合"),
+    TRANSLATION("lut.key.combo",            S5_LANG_EN, "Combo"),
+    TRANSLATION("lut.key.bound",            S5_LANG_ZH, "已绑定"),
+    TRANSLATION("lut.key.bound",            S5_LANG_EN, "Bound"),
+    /* Toasts */
+    TRANSLATION("lut.toast.refreshed",      S5_LANG_ZH, "已刷新LUT列表"),
+    TRANSLATION("lut.toast.refreshed",      S5_LANG_EN, "LUT list refreshed"),
+    TRANSLATION("lut.toast.no_luts",        S5_LANG_ZH, "A:\\LUT 无可用LUT"),
+    TRANSLATION("lut.toast.no_luts",        S5_LANG_EN, "No LUTs in A:\\LUT"),
+    TRANSLATION("lut.toast.read_fail",      S5_LANG_ZH, "LUT 读取失败"),
+    TRANSLATION("lut.toast.read_fail",      S5_LANG_EN, "LUT read failed"),
+    TRANSLATION("lut.toast.hdr_err",        S5_LANG_ZH, "LUT 文件头或格式异常"),
+    TRANSLATION("lut.toast.hdr_err",        S5_LANG_EN, "Invalid LUT header/format"),
+    TRANSLATION("lut.toast.crc_fail",       S5_LANG_ZH, "LUT 校验失败"),
+    TRANSLATION("lut.toast.crc_fail",       S5_LANG_EN, "LUT checksum failed"),
+    TRANSLATION("lut.toast.baked",          S5_LANG_ZH, "已烘焙并缓存 LUT"),
+    TRANSLATION("lut.toast.baked",          S5_LANG_EN, "LUT baked & cached"),
+    /* Dynamic values, HUD & status */
+    TRANSLATION("lut.val.no_luts",          S5_LANG_ZH, "无可用LUT"),
+    TRANSLATION("lut.val.no_luts",          S5_LANG_EN, "No LUTs"),
+    TRANSLATION("lut.val.off_bypass",       S5_LANG_ZH, "关闭 (直通)"),
+    TRANSLATION("lut.val.off_bypass",       S5_LANG_EN, "OFF (Bypass)"),
+    TRANSLATION("lut.val.check_err_pfx",    S5_LANG_ZH, "校验失败:"),
+    TRANSLATION("lut.val.check_err_pfx",    S5_LANG_EN, "Check err:"),
+    TRANSLATION("lut.val.unloaded",         S5_LANG_ZH, "未加载"),
+    TRANSLATION("lut.val.unloaded",         S5_LANG_EN, "Unloaded"),
+    TRANSLATION("lut.val.off",              S5_LANG_ZH, "关闭"),
+    TRANSLATION("lut.val.off",              S5_LANG_EN, "OFF"),
+    TRANSLATION("lut.hud.wrong_style",      S5_LANG_ZH, "  格调不符"),
+    TRANSLATION("lut.hud.wrong_style",      S5_LANG_EN, "  Wrong Style"),
+    TRANSLATION("lut.hud.check_err",        S5_LANG_ZH, "校验失败"),
+    TRANSLATION("lut.hud.check_err",        S5_LANG_EN, "Check Err"),
+    TRANSLATION("lut.hud.bypass",           S5_LANG_ZH, "直通"),
+    TRANSLATION("lut.hud.bypass",           S5_LANG_EN, "Bypass"),
+    TRANSLATION("lut.hud.strength",         S5_LANG_ZH, "强度"),
+    TRANSLATION("lut.hud.strength",         S5_LANG_EN, "Strength"),
+    TRANSLATION("lut.st.reg_fail",          S5_LANG_ZH, "照片管线注册失败"),
+    TRANSLATION("lut.st.reg_fail",          S5_LANG_EN, "Photo pipeline reg fail"),
+    TRANSLATION("lut.st.standby",           S5_LANG_ZH, "CDU待机"),
+    TRANSLATION("lut.st.standby",           S5_LANG_EN, "CDU Standby"),
+    TRANSLATION("lut.st.baked_pfx",         S5_LANG_ZH, "已烘:"),
+    TRANSLATION("lut.st.baked_pfx",         S5_LANG_EN, "Baked:"),
+    TRANSLATION("lut.st.cores",             S5_LANG_ZH, "核"),
+    TRANSLATION("lut.st.cores",             S5_LANG_EN, "C"),
+    TRANSLATION("lut.st.call_pfx",          S5_LANG_ZH, "调:"),
+    TRANSLATION("lut.st.call_pfx",          S5_LANG_EN, "Call:"),
+    TRANSLATION("lut.st.skip_pfx",          S5_LANG_ZH, " 跳:"),
+    TRANSLATION("lut.st.skip_pfx",          S5_LANG_EN, " Skip:"),
+    TRANSLATION("lut.st.idle",              S5_LANG_ZH, "PH:OK 拍:0张"),
+    TRANSLATION("lut.st.idle",              S5_LANG_EN, "PH:OK Shots:0"),
+};
+
 /* S5L1 binary container layout (17^3 = 22,660 B, 33^3 = 146,756 B, 32B-aligned blocks) */
 #define S5L_MAGIC              0x314C3553u /* "S5L1" */
 #define S5L_VERSION            1u
@@ -4329,23 +4432,23 @@ static void lut17_lv_lut_apply_hook(uint32_t slot, uint32_t lcd_en, uint32_t hdm
  * ============================================================================ */
 
 static const char *const STYLE_LABELS[3] = {
-    S5_TR("仅V-Log/自定", "V-Log / Custom"),
-    S5_TR("全部照片格调", "All Styles"),
-    S5_TR("匹配当前格调", "Match Style"),
+    "lut.style.vlog_custom",
+    "lut.style.all",
+    "lut.style.match",
 };
 
 static const char *const STAMP_SIZE_LABELS[3] = {
-    S5_TR("小", "Small"),
-    S5_TR("中", "Medium"),
-    S5_TR("大", "Large"),
+    "lut.stsz.small",
+    "lut.stsz.medium",
+    "lut.stsz.large",
 };
 
 static const char *const PICKER_KEY_LABELS[5] = {
-    S5_TR("对焦点键", "AF Mode Key"),
-    S5_TR("Fn1(删除键)", "Fn1 (Delete)"),
-    S5_TR("Fn2(前键)", "Fn2 (Front)"),
-    S5_TR("DISP键", "DISP Key"),
-    S5_TR("关闭", "OFF"),
+    "lut.key.af_mode",
+    "lut.key.fn1",
+    "lut.key.fn2",
+    "lut.key.disp",
+    "lut.key.off",
 };
 
 static int32_t get_i32(void *ctx) { return *(int32_t *)ctx; }
@@ -4451,8 +4554,8 @@ static void rescan_sd_luts_live_locked(int show_toast, int force_reload) {
             s_api->fw_commit_ui();
         if (show_toast && s_api && s_api->ui_toast)
             s_api->ui_toast((s_catalog_cnt > 0u)
-                ? S5_TR("已刷新LUT列表", "LUT list refreshed")
-                : S5_TR("A:\\LUT 无可用LUT", "No LUTs in A:\\LUT"), 1400u);
+                ? "lut.toast.refreshed"
+                : "lut.toast.no_luts", 1400u);
     }
 }
 
@@ -4593,12 +4696,12 @@ static void set_mode(void *ctx, int32_t v) {
     if (!s_unloading)
         lut17_invalidate_hud();
     if (!s_unloading && s_sd_err != 0u && s_api && s_api->ui_toast) {
-        if (s_sd_err == 1u)      s_api->ui_toast(S5_TR("LUT 读取失败", "LUT read failed"), 1600u);
-        else if (s_sd_err == 2u) s_api->ui_toast(S5_TR("LUT 文件头或格式异常", "Invalid LUT header/format"), 1600u);
-        else                     s_api->ui_toast(S5_TR("LUT 校验失败", "LUT checksum failed"), 1600u);
+        if (s_sd_err == 1u)      s_api->ui_toast("lut.toast.read_fail", 1600u);
+        else if (s_sd_err == 2u) s_api->ui_toast("lut.toast.hdr_err", 1600u);
+        else                     s_api->ui_toast("lut.toast.crc_fail", 1600u);
     } else if (!s_unloading && s_sd_err == 0u && s_last_rebaked && s_api && s_api->ui_toast &&
                s_api->ui_is_open && s_api->ui_is_open()) {
-        s_api->ui_toast(S5_TR("已烘焙并缓存 LUT", "LUT baked & cached"), 1200u);
+        s_api->ui_toast("lut.toast.baked", 1200u);
     }
     lut17_reconfig_leave();
 }
@@ -4622,11 +4725,11 @@ static void format_mode(void *ctx, char *buf, uint32_t max_len) {
     }
     uint32_t pos = 0u;
     if (s_catalog_cnt == 0u) {
-        str_copy(buf, S5_API_L(s_api, "无可用LUT", "No LUTs"), max_len);
+        str_copy(buf, S5_API_TR(s_api, "lut.val.no_luts"), max_len);
         return;
     }
     if (s_mode <= 0) {
-        str_copy(buf, S5_API_L(s_api, "关闭 (直通)", "OFF (Bypass)"), max_len);
+        str_copy(buf, S5_API_TR(s_api, "lut.val.off_bypass"), max_len);
         return;
     }
     uint32_t idx = (uint32_t)s_mode;
@@ -4636,13 +4739,13 @@ static void format_mode(void *ctx, char *buf, uint32_t max_len) {
     str_append_u32(buf, &pos, max_len, s_catalog_cnt);
     str_append(buf, &pos, max_len, " ");
     if (s_sd_err != 0u) {
-        str_append(buf, &pos, max_len, S5_API_L(s_api, "校验失败:", "Check err:"));
+        str_append(buf, &pos, max_len, S5_API_TR(s_api, "lut.val.check_err_pfx"));
         str_append_u32(buf, &pos, max_len, (uint32_t)s_sd_err);
     } else {
         str_append(buf, &pos, max_len, (s_loaded_drv == 0u) ? "A:" : "B:");
         if (s_lut_grid == 33u)
             str_append(buf, &pos, max_len, "[33]");
-        str_append(buf, &pos, max_len, s_active_title[0] ? s_active_title : S5_API_L(s_api, "未加载", "Unloaded"));
+        str_append(buf, &pos, max_len, s_active_title[0] ? s_active_title : S5_API_TR(s_api, "lut.val.unloaded"));
     }
 }
 
@@ -4707,7 +4810,7 @@ static void set_stamp_fmt(void *ctx, int32_t v) {
 static void format_stamp_fmt(void *ctx, char *buf, uint32_t max_len) {
     (void)ctx;
     if (s_stamp_fmt <= 0) {
-        str_copy(buf, S5_API_L(s_api, "关闭", "OFF"), max_len);
+        str_copy(buf, S5_API_TR(s_api, "lut.val.off"), max_len);
         return;
     }
     S5ClockTime clk;
@@ -4758,40 +4861,42 @@ static void set_picker_key(void *ctx, int32_t v) {
 
 static void format_picker_key(void *ctx, char *buf, uint32_t max_len) {
     (void)ctx;
-    uint8_t lang = s5_api_lang(s_api);
+    if (max_len == 0u)
+        return;
     if (s_act_h != S5_KEY_INVALID_HANDLE && s_api &&
         s_api->struct_size >= (uint32_t)(offsetof(S5CoreApi, key_action_get_binding) + sizeof(s_api->key_action_get_binding)) &&
         s_api->key_action_get_binding) {
         S5KeyBindingInfo bi;
         if (s_api->key_action_get_binding(s_act_h, &bi) == 0) {
             if (bi.key_id == 0u) {
-                str_copy(buf, S5_API_L(s_api, "关闭", "OFF"), max_len);
+                str_copy(buf, S5_API_TR(s_api, "lut.key.off"), max_len);
                 return;
             }
             if (bi.hold_key_id == 0u) {
-                if (bi.key_id == S5_KEY_ID_AF_MODE) { s5_tr_copy(buf, max_len, PICKER_KEY_LABELS[0], lang); return; }
-                if (bi.key_id == S5_KEY_ID_DELETE)  { s5_tr_copy(buf, max_len, PICKER_KEY_LABELS[1], lang); return; }
-                if (bi.key_id == S5_KEY_ID_FN2)     { s5_tr_copy(buf, max_len, PICKER_KEY_LABELS[2], lang); return; }
-                if (bi.key_id == S5_KEY_ID_DISP)    { s5_tr_copy(buf, max_len, PICKER_KEY_LABELS[3], lang); return; }
+                if (bi.key_id == S5_KEY_ID_AF_MODE) { str_copy(buf, S5_API_TR(s_api, PICKER_KEY_LABELS[0]), max_len); return; }
+                if (bi.key_id == S5_KEY_ID_DELETE)  { str_copy(buf, S5_API_TR(s_api, PICKER_KEY_LABELS[1]), max_len); return; }
+                if (bi.key_id == S5_KEY_ID_FN2)     { str_copy(buf, S5_API_TR(s_api, PICKER_KEY_LABELS[2]), max_len); return; }
+                if (bi.key_id == S5_KEY_ID_DISP)    { str_copy(buf, S5_API_TR(s_api, PICKER_KEY_LABELS[3]), max_len); return; }
             }
             if (s_api->struct_size >= (uint32_t)(offsetof(S5CoreApi, key_get_desc) + sizeof(s_api->key_get_desc)) &&
                 s_api->key_get_desc) {
+                uint32_t pos = 0u;
                 buf[0] = '\0';
                 if (bi.hold_key_id != 0u) {
                     const S5KeyDesc *hd = s_api->key_get_desc(bi.hold_key_id);
-                    const char *h_lbl = (hd && hd->label) ? hd->label : S5_API_L(s_api, "组合", "Combo");
-                    s5_tr_cat(buf, max_len, h_lbl, lang);
-                    s5_tr_cat(buf, max_len, "+", lang);
+                    const char *h_lbl = (hd && hd->label) ? S5_API_TR(s_api, hd->label) : S5_API_TR(s_api, "lut.key.combo");
+                    str_append(buf, &pos, max_len, h_lbl);
+                    str_append(buf, &pos, max_len, "+");
                 }
                 const S5KeyDesc *kd = s_api->key_get_desc(bi.key_id);
-                const char *k_lbl = (kd && kd->label) ? kd->label : S5_API_L(s_api, "已绑定", "Bound");
-                s5_tr_cat(buf, max_len, k_lbl, lang);
+                const char *k_lbl = (kd && kd->label) ? S5_API_TR(s_api, kd->label) : S5_API_TR(s_api, "lut.key.bound");
+                str_append(buf, &pos, max_len, k_lbl);
                 return;
             }
         }
     }
     uint32_t idx = (s_picker_key >= 0 && s_picker_key <= PICKER_KEY_OFF) ? (uint32_t)s_picker_key : 0u;
-    s5_tr_copy(buf, max_len, PICKER_KEY_LABELS[idx], lang);
+    str_copy(buf, S5_API_TR(s_api, PICKER_KEY_LABELS[idx]), max_len);
 }
 
 /* ============================================================================
@@ -4989,7 +5094,7 @@ static void lut17_hud_render_badge(int32_t surf_w, int32_t surf_h) {
                s_active_title[0] ? s_active_title : "Custom");
     int paused = !lut17_style_allows(s5_photo_style_read());
     if (paused) {
-        str_append(badge, &pos, sizeof(badge), S5_API_L(s_api, "  格调不符", "  Wrong Style"));
+        str_append(badge, &pos, sizeof(badge), S5_API_TR(s_api, "lut.hud.wrong_style"));
     } else if (s_strength < 100) {
         str_append(badge, &pos, sizeof(badge), "  ");
         str_append_u32(badge, &pos, sizeof(badge), (uint32_t)s_strength);
@@ -5046,10 +5151,10 @@ static void lut17_hud_render_picker(int32_t surf_w, int32_t surf_h) {
     uint32_t cpos = 0u;
     uint8_t cnt_col = S5_UI_COL_MUTED;
     if (s_sd_err != 0u) {
-        str_copy(cnt, S5_API_L(s_api, "校验失败", "Check Err"), sizeof(cnt));
+        str_copy(cnt, S5_API_TR(s_api, "lut.hud.check_err"), sizeof(cnt));
         cnt_col = S5_UI_COL_AMBER;
     } else if (sel == 0u) {
-        str_copy(cnt, S5_API_L(s_api, "直通", "Bypass"), sizeof(cnt));
+        str_copy(cnt, S5_API_TR(s_api, "lut.hud.bypass"), sizeof(cnt));
     } else {
         /* Position within the filtered list; "-" when the active LUT is filtered out */
         if (sel_found)
@@ -5094,7 +5199,7 @@ static void lut17_hud_render_picker(int32_t surf_w, int32_t surf_h) {
         int is_sel = (row == sel);
 
         const char *rlabel = (row == 0u || !s_catalog)
-            ? S5_API_L(s_api, "关闭 (直通)", "OFF (Bypass)")
+            ? S5_API_TR(s_api, "lut.val.off_bypass")
             : (s_catalog[row - 1u].title[0] ? s_catalog[row - 1u].title : s_catalog[row - 1u].fname);
         const char *rtag = (row == 0u || !s_catalog)
             ? "OFF"
@@ -5132,7 +5237,7 @@ static void lut17_hud_render_picker(int32_t surf_w, int32_t surf_h) {
 
     /* 4. Live Strength Bar (adjustable live via LEFT / RIGHT) */
     s_api->gfx_fill_rrect(cx + 16, cy + 358, cw - 32, 1, 0, 0xFFFFFF24u);
-    lut17_draw_text_trunc(cx + 20, cy + 370, 1u, S5_UI_COL_MUTED, 100, 0, S5_API_L(s_api, "强度", "Strength"));
+    lut17_draw_text_trunc(cx + 20, cy + 370, 1u, S5_UI_COL_MUTED, 100, 0, S5_API_TR(s_api, "lut.hud.strength"));
 
     int32_t pct = s_strength;
     if (pct < 0) pct = 0;
@@ -5370,11 +5475,11 @@ static void format_status(void *ctx, char *buf, uint32_t max_len) {
     uint32_t pos = 0u;
     uint32_t tot = s_calls_a + s_calls_b;
     if (s_photo_h == S5_PHOTO_INVALID_HANDLE) {
-        str_append(buf, &pos, max_len, S5_API_L(s_api, "照片管线注册失败", "Photo pipeline reg fail"));
+        str_append(buf, &pos, max_len, S5_API_TR(s_api, "lut.st.reg_fail"));
     } else if ((!s_enabled || !s_lut_ready) && s_stamp_fmt == 0) {
-        str_append(buf, &pos, max_len, S5_API_L(s_api, "CDU待机", "CDU Standby"));
+        str_append(buf, &pos, max_len, S5_API_TR(s_api, "lut.st.standby"));
     } else if (s_jpg_hits > 0u) {
-        str_append(buf, &pos, max_len, S5_API_L(s_api, "已烘:", "Baked:"));
+        str_append(buf, &pos, max_len, S5_API_TR(s_api, "lut.st.baked_pfx"));
         str_append_u32(buf, &pos, max_len, s_jpg_hits);
         if (s_prof.dim_w > 0u) {
             S5ProfSummary ps;
@@ -5385,7 +5490,7 @@ static void format_status(void *ctx, char *buf, uint32_t max_len) {
             str_append_u32(buf, &pos, max_len, s_prof.dt_ms);
             str_append(buf, &pos, max_len, "ms ");
             str_append_u32(buf, &pos, max_len, ps.active_cores);
-            str_append(buf, &pos, max_len, S5_API_L(s_api, "核", "C"));
+            str_append(buf, &pos, max_len, S5_API_TR(s_api, "lut.st.cores"));
         } else {
             str_append(buf, &pos, max_len, " ");
             str_append_u32(buf, &pos, max_len, s_last_w);
@@ -5393,12 +5498,12 @@ static void format_status(void *ctx, char *buf, uint32_t max_len) {
             str_append_u32(buf, &pos, max_len, s_last_h);
         }
     } else if (tot > 0u) {
-        str_append(buf, &pos, max_len, S5_API_L(s_api, "调:", "Call:"));
+        str_append(buf, &pos, max_len, S5_API_TR(s_api, "lut.st.call_pfx"));
         str_append_u32(buf, &pos, max_len, tot);
-        str_append(buf, &pos, max_len, S5_API_L(s_api, " 跳:", " Skip:"));
+        str_append(buf, &pos, max_len, S5_API_TR(s_api, "lut.st.skip_pfx"));
         str_append_u32(buf, &pos, max_len, s_last_skip);
     } else {
-        str_append(buf, &pos, max_len, S5_API_L(s_api, "PH:OK 拍:0张", "PH:OK Shots:0"));
+        str_append(buf, &pos, max_len, S5_API_TR(s_api, "lut.st.idle"));
     }
 }
 
@@ -5411,6 +5516,7 @@ static int lut17_on_register(const S5PluginCtx *ctx) {
         return -1;
     const S5CoreApi *api = &s_api_store;
     s_api      = api;
+    (void)S5_API_REG_TR(s_api, k_lut_tr);
     s_hb_timer = S5_SCHED_INVALID_HANDLE;
     s_kv       = (api->kv_open_self) ? api->kv_open_self() : S5_KV_INVALID_HANDLE;
     s5_lv_lut_init(&s_lv, api, s_beef_act);
@@ -5467,13 +5573,13 @@ static int lut17_on_register(const S5PluginCtx *ctx) {
     static const S5UiItemSpec it_en = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 1u, .kind = S5_UI_TOGGLE,
         .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-        .label = S5_TR("启用直出LUT", "Enable SOOC LUT"),
+        .label = "lut.item.enable",
         .ctx = &s_enabled, .get_val = get_i32, .set_val = set_enabled,
     };
     static S5UiItemSpec it_mode = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 2u, .kind = S5_UI_INT,
         .flags = S5_UI_FLAG_HIGHLIGHT_ON,
-        .label = S5_TR("当前LUT", "Active LUT"),
+        .label = "lut.item.mode",
         .int_min = 0, .int_max = 0, .int_step = 1, .int_fast_step = 1,
         .ctx = &s_mode, .get_val = get_i32, .set_val = set_mode, .format_val = format_mode,
     };
@@ -5482,34 +5588,34 @@ static int lut17_on_register(const S5PluginCtx *ctx) {
     static const S5UiItemSpec it_str = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 3u, .kind = S5_UI_INT,
         .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-        .label = S5_TR("LUT强度", "LUT Strength"),
+        .label = "lut.item.strength",
         .int_min = 0, .int_max = 100, .int_step = 5, .int_fast_step = 20, .int_unit = "%",
         .ctx = &s_strength, .get_val = get_i32, .set_val = set_strength,
     };
     static const S5UiItemSpec it_dith = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 4u, .kind = S5_UI_TOGGLE,
         .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-        .label = S5_TR("Bayer防断层", "Bayer Dither"),
+        .label = "lut.item.dither",
         .ctx = &s_dither, .get_val = get_i32, .set_val = set_dither,
     };
     static const S5UiItemSpec it_sty = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 5u, .kind = S5_UI_ENUM,
         .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-        .label = S5_TR("生效格调", "Apply Style"),
+        .label = "lut.item.style",
         .enum_labels = STYLE_LABELS, .enum_count = 3u,
         .ctx = &s_all_styles, .get_val = get_i32, .set_val = set_all_styles,
     };
     static const S5UiItemSpec it_lv = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 6u, .kind = S5_UI_TOGGLE,
         .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-        .label = S5_TR("实时预览", "Live Preview"),
+        .label = "lut.item.lv",
         .ctx = &s_lv_sync, .get_val = get_i32, .set_val = set_lv_sync,
     };
     static const S5UiItemSpec it_stamp = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 10u, .kind = S5_UI_INT,
         .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON | S5_UI_FLAG_LIVE,
         .refresh_ms = 1000u,
-        .label = S5_TR("时间水印", "Date Stamp"),
+        .label = "lut.item.stamp",
         .int_min = 0, .int_max = 6, .int_step = 1, .int_fast_step = 1,
         .ctx = &s_stamp_fmt, .get_val = get_i32, .set_val = set_stamp_fmt,
         .format_val = format_stamp_fmt,
@@ -5517,26 +5623,26 @@ static int lut17_on_register(const S5PluginCtx *ctx) {
     static const S5UiItemSpec it_stsz = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 11u, .kind = S5_UI_ENUM,
         .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-        .label = S5_TR("水印大小", "Stamp Size"),
+        .label = "lut.item.stamp_sz",
         .enum_labels = STAMP_SIZE_LABELS, .enum_count = 3u,
         .ctx = &s_stamp_size, .get_val = get_i32, .set_val = set_stamp_size,
     };
     static const S5UiItemSpec it_stat = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 7u, .kind = S5_UI_INFO,
         .flags = S5_UI_FLAG_LIVE, .refresh_ms = 250u,
-        .label = S5_TR("运行状态", "Status"),
+        .label = "lut.item.status",
         .format_val = format_status,
     };
     static const S5UiItemSpec it_smp = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 9u, .kind = S5_UI_TOGGLE,
         .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-        .label = S5_TR("多核SMP加速", "Multi-Core SMP"),
+        .label = "lut.item.smp",
         .ctx = &s_smp_en, .get_val = get_i32, .set_val = set_smp_en,
     };
     static const S5UiItemSpec it_picker = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 12u, .kind = S5_UI_ENUM,
         .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-        .label = S5_TR("快捷选择器", "Quick Picker"),
+        .label = "lut.item.picker",
         .enum_labels = PICKER_KEY_LABELS, .enum_count = 5u,
         .ctx = &s_picker_key, .get_val = get_i32, .set_val = set_picker_key,
         .format_val = format_picker_key,
@@ -5544,7 +5650,7 @@ static int lut17_on_register(const S5PluginCtx *ctx) {
     static const S5UiItemSpec it_rescan = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 13u, .kind = S5_UI_ACTION,
         .flags = 0u,
-        .label = S5_TR("刷新LUT列表", "Rescan LUTs"),
+        .label = "lut.item.rescan",
         .on_action = on_rescan_luts,
     };
 
@@ -5569,7 +5675,7 @@ static int lut17_on_register(const S5PluginCtx *ctx) {
             .plugin_fourcc   = FOURCC_LUT17,
             .action_id       = 1u,
             .long_press_ms   = 0u,
-            .label           = S5_TR("LUT 快捷选择器", "LUT Quick Picker"),
+            .label           = "lut.act.picker",
             .default_key_id  = S5_KEY_ID_AF_MODE,
             .default_hold_id = 0u,
             .scope_mask      = S5_KEY_SCOPE_LIVEVIEW,

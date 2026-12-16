@@ -149,10 +149,11 @@ static const S5UiSvc g_svc_ui = {
     .is_open              = s5_ui_is_open,
     .open                 = s5_ui_open,
     .close                = s5_ui_close,
-    .get_lang             = s5_ui_get_lang,
-    .get_lang_mode        = s5_ui_get_lang_mode,
-    .set_lang_mode        = s5_ui_set_lang_mode,
-    .tr_pick              = s5_ui_tr_pick,
+    .get_lang              = s5_ui_get_lang,
+    .get_lang_mode         = s5_ui_get_lang_mode,
+    .set_lang_mode         = s5_ui_set_lang_mode,
+    .register_translations = s5_ui_register_translations,
+    .tr                    = s5_ui_tr,
 };
 
 static const S5KeySvc g_svc_key = {

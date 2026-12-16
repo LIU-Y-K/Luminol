@@ -361,7 +361,7 @@ void s5_key_release_owner(int32_t owner_slot) {
 }
 
 const S5KeyDesc *s5_key_get_desc(uint32_t key_id) {
-    const S5KeyDesc *tbl = (s5_ui_get_lang() == S5_LANG_EN) ? k_descs_en : k_descs;
+    const S5KeyDesc *tbl = (s5_ui_get_lang() == S5_LANG_ZH) ? k_descs : k_descs_en;
     for (uint32_t i = 0u; i < K_DESC_COUNT; ++i) {
         if (tbl[i].id == key_id)
             return &tbl[i];
