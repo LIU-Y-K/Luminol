@@ -72,22 +72,22 @@
 #define RGBA_RED               0xE83A3AFFu
 
 static const S5TrEntry k_di_tr[] = {
-    TRANSLATION("di.tab",         S5_LANG_ZH, "双原生ISO"),
-    TRANSLATION("di.tab",         S5_LANG_EN, "Dual ISO"),
-    TRANSLATION("di.mode_auto",   S5_LANG_ZH, "自动 (原厂)"),
-    TRANSLATION("di.mode_auto",   S5_LANG_EN, "Auto (Stock)"),
-    TRANSLATION("di.mode_low",    S5_LANG_ZH, "强制低原生 (LOW)"),
-    TRANSLATION("di.mode_low",    S5_LANG_EN, "Force Low (LOW)"),
-    TRANSLATION("di.mode_high",   S5_LANG_ZH, "强制高原生 (HIGH)"),
-    TRANSLATION("di.mode_high",   S5_LANG_EN, "Force High (HIGH)"),
-    TRANSLATION("di.lock",        S5_LANG_ZH, "双原生ISO锁定"),
-    TRANSLATION("di.lock",        S5_LANG_EN, "Dual ISO Lock"),
-    TRANSLATION("di.circuit",     S5_LANG_ZH, "实时电路(LV/Rec)"),
-    TRANSLATION("di.circuit",     S5_LANG_EN, "Circuit (LV/Rec)"),
-    TRANSLATION("di.badge",       S5_LANG_ZH, "取景器增益角标"),
     TRANSLATION("di.badge",       S5_LANG_EN, "LV Gain Badge"),
-    TRANSLATION("di.toast_guard", S5_LANG_ZH, "NAND守卫未就绪，已拒绝锁定"),
+    TRANSLATION("di.badge",       S5_LANG_ZH, "取景器增益角标"),
+    TRANSLATION("di.circuit",     S5_LANG_EN, "Circuit (LV/Rec)"),
+    TRANSLATION("di.circuit",     S5_LANG_ZH, "实时电路(LV/Rec)"),
+    TRANSLATION("di.lock",        S5_LANG_EN, "Dual ISO Lock"),
+    TRANSLATION("di.lock",        S5_LANG_ZH, "双原生ISO锁定"),
+    TRANSLATION("di.mode_auto",   S5_LANG_EN, "Auto (Stock)"),
+    TRANSLATION("di.mode_auto",   S5_LANG_ZH, "自动 (原厂)"),
+    TRANSLATION("di.mode_high",   S5_LANG_EN, "Force High (HIGH)"),
+    TRANSLATION("di.mode_high",   S5_LANG_ZH, "强制高原生 (HIGH)"),
+    TRANSLATION("di.mode_low",    S5_LANG_EN, "Force Low (LOW)"),
+    TRANSLATION("di.mode_low",    S5_LANG_ZH, "强制低原生 (LOW)"),
+    TRANSLATION("di.tab",         S5_LANG_EN, "Dual ISO"),
+    TRANSLATION("di.tab",         S5_LANG_ZH, "双原生ISO"),
     TRANSLATION("di.toast_guard", S5_LANG_EN, "NAND guard unready; lock blocked"),
+    TRANSLATION("di.toast_guard", S5_LANG_ZH, "NAND守卫未就绪，已拒绝锁定"),
 };
 
 /* ========================= Compact Plugin State (< 64 B .bss, Zero-Shim ABI v3) ========================= */

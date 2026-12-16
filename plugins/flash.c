@@ -137,385 +137,366 @@
 #define FN2_KEY_SHUTTER_MASK        0x00000300u /* pkt[0]/pkt[1] bits 8..9: KEY_SHUTTER_HALF|FULL */
 
 static const S5TrEntry k_fl_tr[] = {
-    /* Tabs */
-    TRANSLATION("fl.tab",              S5_LANG_ZH, "闪光灯优化"),
-    TRANSLATION("fl.tab",              S5_LANG_EN, "Flash Opt"),
-    TRANSLATION("fl.tab_ctl",          S5_LANG_ZH, "功能开关"),
-    TRANSLATION("fl.tab_ctl",          S5_LANG_EN, "Controls"),
-    TRANSLATION("fl.tab_tune",         S5_LANG_ZH, "参数调校"),
-    TRANSLATION("fl.tab_tune",         S5_LANG_EN, "Tuning"),
-    TRANSLATION("fl.tab_stat",         S5_LANG_ZH, "运行状态"),
-    TRANSLATION("fl.tab_stat",         S5_LANG_EN, "Status"),
-    TRANSLATION("fl.tab_help",         S5_LANG_ZH, "使用帮助"),
-    TRANSLATION("fl.tab_help",         S5_LANG_EN, "Help"),
-
-    /* Enum labels */
-    TRANSLATION("fl.ttl_off",          S5_LANG_ZH, "原厂关闭"),
-    TRANSLATION("fl.ttl_off",          S5_LANG_EN, "Stock Off"),
-    TRANSLATION("fl.ttl_adapt",        S5_LANG_ZH, "自适应 v4.5"),
-    TRANSLATION("fl.ttl_adapt",        S5_LANG_EN, "Adaptive v4.5"),
-    TRANSLATION("fl.ttl_safe",         S5_LANG_ZH, "稳妥单闪"),
-    TRANSLATION("fl.ttl_safe",         S5_LANG_EN, "Safe 1-PF"),
-    TRANSLATION("fl.ttl_dual",         S5_LANG_ZH, "双闪提速"),
-    TRANSLATION("fl.ttl_dual",         S5_LANG_EN, "Dual Fast"),
-    TRANSLATION("fl.fps_stock",        S5_LANG_ZH, "原厂 60fps"),
-    TRANSLATION("fl.fps_stock",        S5_LANG_EN, "Stock 60fps"),
-    TRANSLATION("fl.fps_auto",         S5_LANG_ZH, "插灯120(EVF)"),
-    TRANSLATION("fl.fps_auto",         S5_LANG_EN, "Flash 120(EVF)"),
-    TRANSLATION("fl.fps_lock",         S5_LANG_ZH, "锁120(EVF)"),
-    TRANSLATION("fl.fps_lock",         S5_LANG_EN, "Lock 120(EVF)"),
-    TRANSLATION("fl.fps_af",           S5_LANG_ZH, "仅AF时升至120fps"),
-    TRANSLATION("fl.fps_af",           S5_LANG_EN, "AF-Only 120fps"),
-    TRANSLATION("fl.tb_stock",         S5_LANG_ZH, "原厂逐张"),
-    TRANSLATION("fl.tb_stock",         S5_LANG_EN, "Stock/Shot"),
-    TRANSLATION("fl.tb_fast",          S5_LANG_ZH, "快速(首张测光)"),
-    TRANSLATION("fl.tb_fast",          S5_LANG_EN, "Fast (1st TTL)"),
-
-    /* Controls items */
-    TRANSLATION("fl.item_ttl",         S5_LANG_ZH, "TTL延迟优化"),
-    TRANSLATION("fl.item_ttl",         S5_LANG_EN, "TTL Latency Opt"),
-    TRANSLATION("fl.item_bounce",      S5_LANG_ZH, "跳闪标志识别"),
-    TRANSLATION("fl.item_bounce",      S5_LANG_EN, "Bounce Detect"),
-    TRANSLATION("fl.item_dist",        S5_LANG_ZH, "应用对焦距离"),
-    TRANSLATION("fl.item_dist",        S5_LANG_EN, "Use Focus Dist"),
-    TRANSLATION("fl.item_fb_lock",     S5_LANG_ZH, "回退锁单闪功率"),
-    TRANSLATION("fl.item_fb_lock",     S5_LANG_EN, "Fallback Lock P"),
-    TRANSLATION("fl.item_fps",         S5_LANG_ZH, "帧率策略"),
-    TRANSLATION("fl.item_fps",         S5_LANG_EN, "FPS Policy"),
-    TRANSLATION("fl.item_mburst",      S5_LANG_ZH, "M档连拍修复"),
-    TRANSLATION("fl.item_mburst",      S5_LANG_EN, "M-Mode Burst Fix"),
-    TRANSLATION("fl.item_tburst",      S5_LANG_ZH, "TTL连拍模式"),
-    TRANSLATION("fl.item_tburst",      S5_LANG_EN, "TTL Burst Mode"),
-    TRANSLATION("fl.item_fn2",         S5_LANG_ZH, "Fn2实时预览"),
-    TRANSLATION("fl.item_fn2",         S5_LANG_EN, "Fn2 Live Preview"),
-    TRANSLATION("fl.item_reset_all",   S5_LANG_ZH, "全部恢复原厂"),
-    TRANSLATION("fl.item_reset_all",   S5_LANG_EN, "Restore All Stock"),
-
-    /* Tuning items */
-    TRANSLATION("fl.item_pf_fb",       S5_LANG_ZH, "单闪/回退功率"),
-    TRANSLATION("fl.item_pf_fb",       S5_LANG_EN, "1-PF / Fallback P"),
-    TRANSLATION("fl.item_pf_low",      S5_LANG_ZH, "低风险预闪功率（自适应档）"),
-    TRANSLATION("fl.item_pf_low",      S5_LANG_EN, "Low-Risk PF P (Adapt)"),
-    TRANSLATION("fl.item_pf_mid",      S5_LANG_ZH, "中风险预闪功率（自适应档）"),
-    TRANSLATION("fl.item_pf_mid",      S5_LANG_EN, "Mid-Risk PF P (Adapt)"),
-    TRANSLATION("fl.item_pf_high",     S5_LANG_ZH, "高风险预闪功率（自适应档）"),
-    TRANSLATION("fl.item_pf_high",     S5_LANG_EN, "High-Risk PF P (Adapt)"),
-    TRANSLATION("fl.item_amb_thr",     S5_LANG_ZH, "亮区回退阈值"),
-    TRANSLATION("fl.item_amb_thr",     S5_LANG_EN, "Bright Fallback Thr"),
-    TRANSLATION("fl.item_bright_z",    S5_LANG_ZH, "亮区回退格数"),
-    TRANSLATION("fl.item_bright_z",    S5_LANG_EN, "Bright Fallback Zones"),
-    TRANSLATION("fl.unit_zone",        S5_LANG_ZH, "格"),
-    TRANSLATION("fl.unit_zone",        S5_LANG_EN, "z"),
-    TRANSLATION("fl.item_reset_tune",  S5_LANG_ZH, "重置参数默认"),
-    TRANSLATION("fl.item_reset_tune",  S5_LANG_EN, "Reset Tuning Defaults"),
-
-    /* Status items */
-    TRANSLATION("fl.item_st_fps",      S5_LANG_ZH, "实时帧率"),
-    TRANSLATION("fl.item_st_fps",      S5_LANG_EN, "Live FPS"),
-    TRANSLATION("fl.item_st_ttl",      S5_LANG_ZH, "TTL 测光状态"),
-    TRANSLATION("fl.item_st_ttl",      S5_LANG_EN, "TTL Metering"),
-    TRANSLATION("fl.item_st_dist",     S5_LANG_ZH, "灯头与对焦距"),
-    TRANSLATION("fl.item_st_dist",     S5_LANG_EN, "Head & Focus Dist"),
-    TRANSLATION("fl.item_st_mb",       S5_LANG_ZH, "M档连拍统计"),
-    TRANSLATION("fl.item_st_mb",       S5_LANG_EN, "M-Burst Stats"),
-    TRANSLATION("fl.item_st_tb",       S5_LANG_ZH, "TTL快速连拍"),
-    TRANSLATION("fl.item_st_tb",       S5_LANG_EN, "TTL Fast Burst"),
-    TRANSLATION("fl.item_st_fn2",      S5_LANG_ZH, "Fn2 预览状态"),
-    TRANSLATION("fl.item_st_fn2",      S5_LANG_EN, "Fn2 Preview"),
-    TRANSLATION("fl.item_st_guards",   S5_LANG_ZH, "字节守卫状态"),
-    TRANSLATION("fl.item_st_guards",   S5_LANG_EN, "Byte Guards"),
-    TRANSLATION("fl.item_ver",         S5_LANG_ZH, "插件版本"),
-    TRANSLATION("fl.item_ver",         S5_LANG_EN, "Plugin Version"),
-
-    /* Help menu items */
-    TRANSLATION("fl.help_item_ttl",    S5_LANG_ZH, "TTL模式怎么选"),
-    TRANSLATION("fl.help_item_ttl",    S5_LANG_EN, "Choosing TTL Mode"),
-    TRANSLATION("fl.help_item_dist",   S5_LANG_ZH, "应用对焦距离"),
-    TRANSLATION("fl.help_item_dist",   S5_LANG_EN, "Use Focus Distance"),
-    TRANSLATION("fl.help_item_fblock", S5_LANG_ZH, "回退锁单闪功率"),
-    TRANSLATION("fl.help_item_fblock", S5_LANG_EN, "Fallback Lock Power"),
-    TRANSLATION("fl.help_item_pf",     S5_LANG_ZH, "预闪功率P调法"),
-    TRANSLATION("fl.help_item_pf",     S5_LANG_EN, "Pre-Flash Power P"),
-    TRANSLATION("fl.help_item_bright", S5_LANG_ZH, "亮区回退参数"),
-    TRANSLATION("fl.help_item_bright", S5_LANG_EN, "Bright Fallback"),
-    TRANSLATION("fl.help_item_fps",    S5_LANG_ZH, "帧率策略说明"),
-    TRANSLATION("fl.help_item_fps",    S5_LANG_EN, "FPS Policy"),
-    TRANSLATION("fl.help_item_stat",   S5_LANG_ZH, "状态码与复位"),
-    TRANSLATION("fl.help_item_stat",   S5_LANG_EN, "Status & Reset"),
-
-    /* Toasts & Dialogs */
-    TRANSLATION("fl.toast_ttl_fail",   S5_LANG_ZH, "TTL 补丁字节校验失败，已中止"),
-    TRANSLATION("fl.toast_ttl_fail",   S5_LANG_EN, "TTL patch verify failed, aborted"),
-    TRANSLATION("fl.dlg_hss_title",    S5_LANG_ZH, "HSS 高速同步安全提示"),
-    TRANSLATION("fl.dlg_hss_title",    S5_LANG_EN, "HSS Safety Warning"),
-    TRANSLATION("fl.dlg_hss_msg",      S5_LANG_ZH, "开启 TTL 延迟优化后，若使用 HSS 高速同步闪光，\n请务必先将此项切回「原厂关闭」，\n否则可能导致照片严重过曝。"),
-    TRANSLATION("fl.dlg_hss_msg",      S5_LANG_EN, "Before using HSS high-speed sync,\nswitch TTL Latency Opt back to Stock Off,\nor photos may be severely overexposed."),
-    TRANSLATION("fl.btn_ok",           S5_LANG_ZH, "知道了"),
-    TRANSLATION("fl.btn_ok",           S5_LANG_EN, "OK"),
-    TRANSLATION("fl.btn_prev",         S5_LANG_ZH, "上一页"),
-    TRANSLATION("fl.btn_prev",         S5_LANG_EN, "Prev"),
-    TRANSLATION("fl.btn_next",         S5_LANG_ZH, "下一页"),
-    TRANSLATION("fl.btn_next",         S5_LANG_EN, "Next"),
-    TRANSLATION("fl.btn_close",        S5_LANG_ZH, "关闭"),
     TRANSLATION("fl.btn_close",        S5_LANG_EN, "Close"),
-    TRANSLATION("fl.toast_pf_fail",    S5_LANG_ZH, "单闪功率写入失败，已中止"),
-    TRANSLATION("fl.toast_pf_fail",    S5_LANG_EN, "Single-flash write failed, aborted"),
-    TRANSLATION("fl.toast_tune_reset", S5_LANG_ZH, "TTL 调校参数已恢复默认"),
-    TRANSLATION("fl.toast_tune_reset", S5_LANG_EN, "TTL tuning reset to defaults"),
-    TRANSLATION("fl.toast_fps_fail",   S5_LANG_ZH, "帧率钩子校验失败，已回滚"),
-    TRANSLATION("fl.toast_fps_fail",   S5_LANG_EN, "FPS hook verify failed, rolled back"),
-    TRANSLATION("fl.toast_mb_fail",    S5_LANG_ZH, "M档连拍挂钩失败，已回滚"),
-    TRANSLATION("fl.toast_mb_fail",    S5_LANG_EN, "M-Burst hook failed, rolled back"),
-    TRANSLATION("fl.toast_mb_on",      S5_LANG_ZH, "M档连拍已开启 (TTL/关闪自动透传)"),
-    TRANSLATION("fl.toast_mb_on",      S5_LANG_EN, "M-Burst ON (TTL/Off auto-bypass)"),
-    TRANSLATION("fl.toast_tb_fail",    S5_LANG_ZH, "TTL快速连拍挂钩失败，已回滚"),
-    TRANSLATION("fl.toast_tb_fail",    S5_LANG_EN, "TTL Fast Burst hook failed, rolled back"),
-    TRANSLATION("fl.toast_tb_on",      S5_LANG_ZH, "TTL快速连拍: 首张测光, 后续复用"),
-    TRANSLATION("fl.toast_tb_on",      S5_LANG_EN, "TTL Fast Burst: meter 1st, reuse rest"),
-    TRANSLATION("fl.toast_fn2_fail",   S5_LANG_ZH, "Fn2 预览挂钩失败，已回滚"),
-    TRANSLATION("fl.toast_fn2_fail",   S5_LANG_EN, "Fn2 preview hook failed, rolled back"),
-    TRANSLATION("fl.toast_fn2_on",     S5_LANG_ZH, "需设机身 Fn2=关 且 始终显示预览=开"),
-    TRANSLATION("fl.toast_fn2_on",     S5_LANG_EN, "Set camera Fn2=Off & Const.Preview=ON"),
-    TRANSLATION("fl.toast_reset_ok",   S5_LANG_ZH, "全部闪光灯补丁已逐字节回滚原厂"),
-    TRANSLATION("fl.toast_reset_ok",   S5_LANG_EN, "All flash patches restored to stock"),
-    TRANSLATION("fl.toast_reset_err",  S5_LANG_ZH, "部分补丁回滚异常，请检查状态"),
-    TRANSLATION("fl.toast_reset_err",  S5_LANG_EN, "Partial restore error, check status"),
-
-    /* Telemetry formatters */
-    TRANSLATION("fl.st_fps_sw",        S5_LANG_ZH, "fps / 切"),
-    TRANSLATION("fl.st_fps_sw",        S5_LANG_EN, "fps / sw "),
-    TRANSLATION("fl.st_fps_dfd",       S5_LANG_ZH, " 护"),
-    TRANSLATION("fl.st_fps_dfd",       S5_LANG_EN, " DFD:"),
-    TRANSLATION("fl.st_ttl_dual",      S5_LANG_ZH, "双闪提速 P=280"),
-    TRANSLATION("fl.st_ttl_dual",      S5_LANG_EN, "Dual Fast P=280"),
-    TRANSLATION("fl.st_ttl_safe_pfx",  S5_LANG_ZH, "稳妥单闪 P="),
-    TRANSLATION("fl.st_ttl_safe_pfx",  S5_LANG_EN, "Safe 1-PF P="),
-    TRANSLATION("fl.tier_0",           S5_LANG_ZH, "亮区"),
-    TRANSLATION("fl.tier_0",           S5_LANG_EN, "Bright"),
-    TRANSLATION("fl.tier_1",           S5_LANG_ZH, "极速低"),
-    TRANSLATION("fl.tier_1",           S5_LANG_EN, "Fast-L"),
-    TRANSLATION("fl.tier_2",           S5_LANG_ZH, "极速中"),
-    TRANSLATION("fl.tier_2",           S5_LANG_EN, "Fast-M"),
-    TRANSLATION("fl.tier_3",           S5_LANG_ZH, "极速高"),
-    TRANSLATION("fl.tier_3",           S5_LANG_EN, "Fast-H"),
-    TRANSLATION("fl.tier_4",           S5_LANG_ZH, "未稳"),
-    TRANSLATION("fl.tier_4",           S5_LANG_EN, "Unstbl"),
-    TRANSLATION("fl.tier_5",           S5_LANG_ZH, "近距"),
-    TRANSLATION("fl.tier_5",           S5_LANG_EN, "Close"),
-    TRANSLATION("fl.tier_idle",        S5_LANG_ZH, "待机"),
-    TRANSLATION("fl.tier_idle",        S5_LANG_EN, "Idle"),
-    TRANSLATION("fl.st_bounce",        S5_LANG_ZH, "跳闪 "),
-    TRANSLATION("fl.st_bounce",        S5_LANG_EN, "Bounce "),
-    TRANSLATION("fl.st_nobounce",      S5_LANG_ZH, "忽略跳闪 "),
-    TRANSLATION("fl.st_nobounce",      S5_LANG_EN, "NoBounce "),
-    TRANSLATION("fl.st_direct",        S5_LANG_ZH, "直闪 "),
-    TRANSLATION("fl.st_direct",        S5_LANG_EN, "Direct "),
-    TRANSLATION("fl.st_dist_off",      S5_LANG_ZH, "距已关"),
-    TRANSLATION("fl.st_dist_off",      S5_LANG_EN, "Dist Off"),
-    TRANSLATION("fl.st_dist_na",       S5_LANG_ZH, "距离N/A"),
-    TRANSLATION("fl.st_dist_na",       S5_LANG_EN, "Dist N/A"),
-    TRANSLATION("fl.st_dist_inf",      S5_LANG_ZH, "无穷远"),
-    TRANSLATION("fl.st_dist_inf",      S5_LANG_EN, "Inf"),
-    TRANSLATION("fl.st_off",           S5_LANG_ZH, "关闭"),
-    TRANSLATION("fl.st_off",           S5_LANG_EN, "Off"),
-    TRANSLATION("fl.mb_0",             S5_LANG_ZH, "就绪"),
-    TRANSLATION("fl.mb_0",             S5_LANG_EN, "Ready"),
-    TRANSLATION("fl.mb_1",             S5_LANG_ZH, "关"),
-    TRANSLATION("fl.mb_1",             S5_LANG_EN, "Off"),
-    TRANSLATION("fl.mb_2",             S5_LANG_ZH, "拦RDY0"),
-    TRANSLATION("fl.mb_2",             S5_LANG_EN, "Blk:RDY0"),
-    TRANSLATION("fl.mb_3",             S5_LANG_ZH, "拦TTL"),
-    TRANSLATION("fl.mb_3",             S5_LANG_EN, "Blk:TTL"),
-    TRANSLATION("fl.mb_4",             S5_LANG_ZH, "拦HND"),
-    TRANSLATION("fl.mb_4",             S5_LANG_EN, "Blk:HND"),
-    TRANSLATION("fl.mb_5",             S5_LANG_ZH, "拦CFG0"),
-    TRANSLATION("fl.mb_5",             S5_LANG_EN, "Blk:CFG0"),
-    TRANSLATION("fl.tb_3",             S5_LANG_ZH, "拦M档"),
-    TRANSLATION("fl.tb_3",             S5_LANG_EN, "Blk:M"),
-    TRANSLATION("fl.tb_5",             S5_LANG_ZH, "拦单拍"),
-    TRANSLATION("fl.tb_5",             S5_LANG_EN, "Blk:1Shot"),
-    TRANSLATION("fl.tb_6",             S5_LANG_ZH, "拦HSS"),
-    TRANSLATION("fl.tb_6",             S5_LANG_EN, "Blk:HSS"),
-    TRANSLATION("fl.tb_7",             S5_LANG_ZH, "拦RC"),
-    TRANSLATION("fl.tb_7",             S5_LANG_EN, "Blk:RC"),
-    TRANSLATION("fl.st_tb_reuse",      S5_LANG_ZH, " 复"),
-    TRANSLATION("fl.st_tb_reuse",      S5_LANG_EN, " R:"),
-    TRANSLATION("fl.st_fn2_off",       S5_LANG_ZH, "未开启"),
-    TRANSLATION("fl.st_fn2_off",       S5_LANG_EN, "Off"),
-    TRANSLATION("fl.st_fn2_prev",      S5_LANG_ZH, "预览 "),
-    TRANSLATION("fl.st_fn2_prev",      S5_LANG_EN, "Prev "),
-    TRANSLATION("fl.st_fn2_sw",        S5_LANG_ZH, "切 "),
-    TRANSLATION("fl.st_fn2_sw",        S5_LANG_EN, "Sw "),
-    TRANSLATION("fl.st_fn2_idle",      S5_LANG_ZH, "待 "),
-    TRANSLATION("fl.st_fn2_idle",      S5_LANG_EN, "Idle "),
-    TRANSLATION("fl.st_guards_ok",     S5_LANG_ZH, "全部守卫正常"),
-    TRANSLATION("fl.st_guards_ok",     S5_LANG_EN, "All Guards OK"),
-    TRANSLATION("fl.st_guards_err",    S5_LANG_ZH, "异常码="),
-    TRANSLATION("fl.st_guards_err",    S5_LANG_EN, "ErrCode="),
-
-    /* Help pages (17 pages; EN line wraps strictly <= 652 px under 32px FDL metrics) */
-    TRANSLATION("fl.hp0_t",  S5_LANG_ZH, "TTL模式怎么选 (1/2)"),
-    TRANSLATION("fl.hp0_t",  S5_LANG_EN, "Choosing TTL Mode (1/2)"),
-    TRANSLATION("fl.hp0_m",  S5_LANG_ZH, "自适应v4.5(19-35ms):极速单闪,强光近距回退\n"
-                                         "稳妥单闪(45-59ms):单闪+原厂-2EV,标定用\n"
-                                         "双闪提速(80-95ms):原厂双闪+120fps提速"),
+    TRANSLATION("fl.btn_close",        S5_LANG_ZH, "关闭"),
+    TRANSLATION("fl.btn_next",         S5_LANG_EN, "Next"),
+    TRANSLATION("fl.btn_next",         S5_LANG_ZH, "下一页"),
+    TRANSLATION("fl.btn_ok",           S5_LANG_EN, "OK"),
+    TRANSLATION("fl.btn_ok",           S5_LANG_ZH, "知道了"),
+    TRANSLATION("fl.btn_prev",         S5_LANG_EN, "Prev"),
+    TRANSLATION("fl.btn_prev",         S5_LANG_ZH, "上一页"),
+    TRANSLATION("fl.dlg_hss_msg",      S5_LANG_EN, "Before using HSS high-speed sync,\nswitch TTL Latency Opt back to Stock Off,\nor photos may be severely overexposed."),
+    TRANSLATION("fl.dlg_hss_msg",      S5_LANG_ZH, "开启 TTL 延迟优化后，若使用 HSS 高速同步闪光，\n请务必先将此项切回「原厂关闭」，\n否则可能导致照片严重过曝。"),
+    TRANSLATION("fl.dlg_hss_title",    S5_LANG_EN, "HSS Safety Warning"),
+    TRANSLATION("fl.dlg_hss_title",    S5_LANG_ZH, "HSS 高速同步安全提示"),
+    TRANSLATION("fl.fps_af",           S5_LANG_EN, "AF-Only 120fps"),
+    TRANSLATION("fl.fps_af",           S5_LANG_ZH, "仅AF时升至120fps"),
+    TRANSLATION("fl.fps_auto",         S5_LANG_EN, "Flash 120(EVF)"),
+    TRANSLATION("fl.fps_auto",         S5_LANG_ZH, "插灯120(EVF)"),
+    TRANSLATION("fl.fps_lock",         S5_LANG_EN, "Lock 120(EVF)"),
+    TRANSLATION("fl.fps_lock",         S5_LANG_ZH, "锁120(EVF)"),
+    TRANSLATION("fl.fps_stock",        S5_LANG_EN, "Stock 60fps"),
+    TRANSLATION("fl.fps_stock",        S5_LANG_ZH, "原厂 60fps"),
+    TRANSLATION("fl.help_item_bright", S5_LANG_EN, "Bright Fallback"),
+    TRANSLATION("fl.help_item_bright", S5_LANG_ZH, "亮区回退参数"),
+    TRANSLATION("fl.help_item_dist",   S5_LANG_EN, "Use Focus Distance"),
+    TRANSLATION("fl.help_item_dist",   S5_LANG_ZH, "应用对焦距离"),
+    TRANSLATION("fl.help_item_fblock", S5_LANG_EN, "Fallback Lock Power"),
+    TRANSLATION("fl.help_item_fblock", S5_LANG_ZH, "回退锁单闪功率"),
+    TRANSLATION("fl.help_item_fps",    S5_LANG_EN, "FPS Policy"),
+    TRANSLATION("fl.help_item_fps",    S5_LANG_ZH, "帧率策略说明"),
+    TRANSLATION("fl.help_item_pf",     S5_LANG_EN, "Pre-Flash Power P"),
+    TRANSLATION("fl.help_item_pf",     S5_LANG_ZH, "预闪功率P调法"),
+    TRANSLATION("fl.help_item_stat",   S5_LANG_EN, "Status & Reset"),
+    TRANSLATION("fl.help_item_stat",   S5_LANG_ZH, "状态码与复位"),
+    TRANSLATION("fl.help_item_ttl",    S5_LANG_EN, "Choosing TTL Mode"),
+    TRANSLATION("fl.help_item_ttl",    S5_LANG_ZH, "TTL模式怎么选"),
     TRANSLATION("fl.hp0_m",  S5_LANG_EN, "Adaptive (19-35ms): fast 1-PF+fb\n"
                                          "Safe 1-PF (45-59ms): stock -2EV cal\n"
                                          "Dual Fast (80-95ms): dual-PF+120fps"),
-    TRANSLATION("fl.hp1_t",  S5_LANG_ZH, "TTL模式怎么选 (2/2)"),
-    TRANSLATION("fl.hp1_t",  S5_LANG_EN, "Choosing TTL Mode (2/2)"),
-    TRANSLATION("fl.hp1_m",  S5_LANG_ZH, "HSS高速同步(>1/250s)务必关TTL优化,防过曝\n"
-                                         "暗室小光圈慢于1/120s会回退未稳(G1),正常\n"
-                                         "回退约52-67ms,换大光圈稳1/120s可回极速"),
-    TRANSLATION("fl.hp1_m",  S5_LANG_EN, "Disable TTL Opt for HSS (>1/250s).\n"
-                                         "Slow shutter (<1/120s) -> G1 (~55ms)\n"
-                                         "Wider aperture restores fast 1-PF."),
-    TRANSLATION("fl.hp2_t",  S5_LANG_ZH, "跳闪标志识别说明"),
-    TRANSLATION("fl.hp2_t",  S5_LANG_EN, "Bounce Detect Guide"),
-    TRANSLATION("fl.hp2_m",  S5_LANG_ZH, "读取灯头直/跳闪,跳闪自动置Dv=+512\n"
-                                         "不向机身汇报跳闪状态的老灯、误判直/跳闪\n"
-                                         "或离机闪时,请关闭「跳闪标志识别」"),
-    TRANSLATION("fl.hp2_m",  S5_LANG_EN, "Reads bounce flag, sets Dv=+512.\n"
-                                         "Disable for old units with no flag,\n"
-                                         "misreads, or off-camera TTL flash."),
-    TRANSLATION("fl.hp3_t",  S5_LANG_ZH, "应用对焦距离 (1/2)"),
-    TRANSLATION("fl.hp3_t",  S5_LANG_EN, "Use Focus Distance (1/2)"),
-    TRANSLATION("fl.hp3_m",  S5_LANG_ZH, "直闪时读镜头焦距算Dv,防近距预闪过曝\n"
-                                         "离机闪、不报跳闪的灯打跳闪、或转接/\n"
-                                         "副厂头距离上报不准时,请关闭此项"),
-    TRANSLATION("fl.hp3_m",  S5_LANG_EN, "Uses lens dist in direct flash to\n"
-                                         "prevent close blowout. Turn OFF for\n"
-                                         "off-cam, unflagged bounce/adapters."),
-    TRANSLATION("fl.hp4_t",  S5_LANG_ZH, "应用对焦距离 (2/2)"),
-    TRANSLATION("fl.hp4_t",  S5_LANG_EN, "Use Focus Distance (2/2)"),
-    TRANSLATION("fl.hp4_m",  S5_LANG_ZH, "无触点手动头及<50mm异常值已自动忽略\n"
-                                         "归零为Dv=0,无触点手动头无需手动关闭\n"
-                                         "与「跳闪标志识别」解耦,可按需独立开关"),
-    TRANSLATION("fl.hp4_m",  S5_LANG_EN, "Manual lenses (no pins) & <50mm\n"
-                                         "auto-ignored (Dv=0); keep enabled.\n"
-                                         "Independent from Bounce Detect."),
-    TRANSLATION("fl.hp5_t",  S5_LANG_ZH, "回退锁单闪功率说明"),
-    TRANSLATION("fl.hp5_t",  S5_LANG_EN, "Fallback Lock Power"),
-    TRANSLATION("fl.hp5_m",  S5_LANG_ZH, "触发安全回退(-2EV)时锁定使用单闪功率280\n"
-                                         "不再随高ISO/近距降档到192或135\n"
-                                         "适合低功率非线性副厂灯/老灯,防回退偏暗"),
-    TRANSLATION("fl.hp5_m",  S5_LANG_EN, "Locks fallback (-2EV) power to 280\n"
-                                         "instead of 192/135 at high ISO/near.\n"
-                                         "Prevents dark shots on old/3rd units."),
-    TRANSLATION("fl.hp6_t",  S5_LANG_ZH, "预闪功率P调法 (1/3)"),
-    TRANSLATION("fl.hp6_t",  S5_LANG_EN, "Pre-Flash Power P (1/3)"),
-    TRANSLATION("fl.hp6_m",  S5_LANG_ZH, "主要提供自适应档的预闪功率修改指南\n"
-                                         "单闪/双闪为原厂调教,较保守不易严重过曝\n"
-                                         "亦提供修改原厂单闪功率(默认280)选项"),
-    TRANSLATION("fl.hp6_m",  S5_LANG_EN, "Guide for Adaptive pre-flash P.\n"
-                                         "Safe 1-PF/Dual use stock curves.\n"
-                                         "Safe 1-PF power (def 280) tunable."),
-    TRANSLATION("fl.hp7_t",  S5_LANG_ZH, "预闪功率P调法 (2/3)"),
-    TRANSLATION("fl.hp7_t",  S5_LANG_EN, "Pre-Flash Power P (2/3)"),
-    TRANSLATION("fl.hp7_m",  S5_LANG_ZH, "低/中/高风险是不同过曝风险下的预闪强度\n"
-                                         "风险越高数值越低(默认低271/中192/高135)\n"
-                                         "可根据闪光灯实际响应情况自行调整"),
-    TRANSLATION("fl.hp7_m",  S5_LANG_EN, "Low/Mid/High sets P by blowout risk.\n"
-                                         "Higher risk = lower P (defaults:\n"
-                                         "271 / 192 / 135). Tune per flash."),
-    TRANSLATION("fl.hp8_t",  S5_LANG_ZH, "预闪功率P调法 (3/3)"),
-    TRANSLATION("fl.hp8_t",  S5_LANG_EN, "Pre-Flash Power P (3/3)"),
-    TRANSLATION("fl.hp8_m",  S5_LANG_ZH, "照片经常过曝:说明数值较高,调低数值\n"
-                                         "(注意不同闪光灯的最低有效数值不同)\n"
-                                         "测光不稳定:预闪太弱信噪比不足,适当调高"),
-    TRANSLATION("fl.hp8_m",  S5_LANG_EN, "Overexposed: P too high -> lower it.\n"
-                                         "(Min effective P varies by flash.)\n"
-                                         "Unstable metering: raise P slightly."),
-    TRANSLATION("fl.hp9_t",  S5_LANG_ZH, "亮区回退参数 (1/2)"),
-    TRANSLATION("fl.hp9_t",  S5_LANG_EN, "Bright Fallback (1/2)"),
-    TRANSLATION("fl.hp9_m",  S5_LANG_ZH, "144区亮度≥阈值(38k)计1亮区,满格数(6)回退\n"
-                                         "回退后走原厂-2EV防高光过曝\n"
-                                         "窗边/强光过曝:降阈值(32-35k)或减格数(3-4)"),
-    TRANSLATION("fl.hp9_m",  S5_LANG_EN, "Zones >=38k count bright; >=6 runs\n"
-                                         "stock -2EV fallback. If bright areas\n"
-                                         "clip: lower thresh(32-35k)/min(3-4)."),
-    TRANSLATION("fl.hp10_t", S5_LANG_ZH, "亮区回退参数 (2/2)"),
-    TRANSLATION("fl.hp10_t", S5_LANG_EN, "Bright Fallback (2/2)"),
-    TRANSLATION("fl.hp10_m", S5_LANG_ZH, "画面仅零星小灯就频繁回退导致变慢时:\n"
-                                         "调高亮区阈值(38k->42k)或增格数(8-10)\n"
-                                         "强逆光室外补光也可直接切稳妥单闪模式"),
+    TRANSLATION("fl.hp0_m",  S5_LANG_ZH, "自适应v4.5(19-35ms):极速单闪,强光近距回退\n"
+                                         "稳妥单闪(45-59ms):单闪+原厂-2EV,标定用\n"
+                                         "双闪提速(80-95ms):原厂双闪+120fps提速"),
+    TRANSLATION("fl.hp0_t",  S5_LANG_EN, "Choosing TTL Mode (1/2)"),
+    TRANSLATION("fl.hp0_t",  S5_LANG_ZH, "TTL模式怎么选 (1/2)"),
     TRANSLATION("fl.hp10_m", S5_LANG_EN, "Too many slow fallbacks on lamps:\n"
                                          "raise thresh(42k) or min zones(8-10).\n"
                                          "Harsh backlight: switch to Safe 1-PF."),
-    TRANSLATION("fl.hp11_t", S5_LANG_ZH, "帧率策略说明"),
-    TRANSLATION("fl.hp11_t", S5_LANG_EN, "FPS Policy Guide"),
-    TRANSLATION("fl.hp11_m", S5_LANG_ZH, "插灯120(EVF):挂灯120拔灯60,含DFD防卡死\n"
-                                         "锁120(EVF):全程锁定120fps高刷取景\n"
-                                         "仅AF时升至120fps:不够稳定,偶尔掉到60fps"),
+    TRANSLATION("fl.hp10_m", S5_LANG_ZH, "画面仅零星小灯就频繁回退导致变慢时:\n"
+                                         "调高亮区阈值(38k->42k)或增格数(8-10)\n"
+                                         "强逆光室外补光也可直接切稳妥单闪模式"),
+    TRANSLATION("fl.hp10_t", S5_LANG_EN, "Bright Fallback (2/2)"),
+    TRANSLATION("fl.hp10_t", S5_LANG_ZH, "亮区回退参数 (2/2)"),
     TRANSLATION("fl.hp11_m", S5_LANG_EN, "Flash 120: 120 on flash, 60 off+DFD.\n"
                                          "Lock 120: always 120fps EVF refresh.\n"
                                          "AF-Only: less stable, may drop 60fps."),
-    TRANSLATION("fl.hp12_t", S5_LANG_ZH, "M档连拍修复说明"),
-    TRANSLATION("fl.hp12_t", S5_LANG_EN, "M-Burst Fix Guide"),
-    TRANSLATION("fl.hp12_m", S5_LANG_ZH, "需闪光灯设M档+机械快门H,AF-S可达6.6fps\n"
-                                         "5重硬件守卫:切回TTL或关灯100%透传原厂\n"
-                                         "连拍请用低功率(1/16~1/128)防回电漏闪"),
+    TRANSLATION("fl.hp11_m", S5_LANG_ZH, "插灯120(EVF):挂灯120拔灯60,含DFD防卡死\n"
+                                         "锁120(EVF):全程锁定120fps高刷取景\n"
+                                         "仅AF时升至120fps:不够稳定,偶尔掉到60fps"),
+    TRANSLATION("fl.hp11_t", S5_LANG_EN, "FPS Policy Guide"),
+    TRANSLATION("fl.hp11_t", S5_LANG_ZH, "帧率策略说明"),
     TRANSLATION("fl.hp12_m", S5_LANG_EN, "Needs Flash M + Mech H (6.6fps AF-S).\n"
                                          "5 HW guards: TTL/Off = stock bypass.\n"
                                          "Use low power (1/16-1/128) in burst."),
-    TRANSLATION("fl.hp13_t", S5_LANG_ZH, "Fn2实时预览设置"),
-    TRANSLATION("fl.hp13_t", S5_LANG_EN, "Fn2 Live Preview Setup"),
-    TRANSLATION("fl.hp13_m", S5_LANG_ZH, "必配1:自定义>操作>Fn按钮>录制Fn2=关\n"
-                                         "必配2:监视器>始终显示预览=ON(光圈快门)\n"
-                                         "按Fn2看环境光,拨轮刷新,半按快门退出"),
+    TRANSLATION("fl.hp12_m", S5_LANG_ZH, "需闪光灯设M档+机械快门H,AF-S可达6.6fps\n"
+                                         "5重硬件守卫:切回TTL或关灯100%透传原厂\n"
+                                         "连拍请用低功率(1/16~1/128)防回电漏闪"),
+    TRANSLATION("fl.hp12_t", S5_LANG_EN, "M-Burst Fix Guide"),
+    TRANSLATION("fl.hp12_t", S5_LANG_ZH, "M档连拍修复说明"),
     TRANSLATION("fl.hp13_m", S5_LANG_EN, "1: Custom>Op>Fn Btn>Rec Fn2 = Off.\n"
                                          "2: Monitor>Constant Preview = ON.\n"
                                          "Fn2: ambient, dial: sync, S1: exit."),
-    TRANSLATION("fl.hp14_t", S5_LANG_ZH, "状态码与保存复位 (1/2)"),
-    TRANSLATION("fl.hp14_t", S5_LANG_EN, "Status Codes & Reset (1/2)"),
-    TRANSLATION("fl.hp14_m", S5_LANG_ZH, "未稳:G0切频 G1未稳/暗室慢快门 TV快门 SV\n"
-                                         "M档:就绪=接管 拦TTL=在TTL 拦RDY0=未回电\n"
-                                         "Fn2:T心跳 S=2已预览 E=前部Fn2按键次数"),
+    TRANSLATION("fl.hp13_m", S5_LANG_ZH, "必配1:自定义>操作>Fn按钮>录制Fn2=关\n"
+                                         "必配2:监视器>始终显示预览=ON(光圈快门)\n"
+                                         "按Fn2看环境光,拨轮刷新,半按快门退出"),
+    TRANSLATION("fl.hp13_t", S5_LANG_EN, "Fn2 Live Preview Setup"),
+    TRANSLATION("fl.hp13_t", S5_LANG_ZH, "Fn2实时预览设置"),
     TRANSLATION("fl.hp14_m", S5_LANG_EN, "Unstbl: G0=FPS G1=dark TV/SV=exp.\n"
                                          "M: Ready=on Blk:TTL/RDY0=wait.\n"
                                          "Fn2: T=tick S=2 preview E=presses."),
-    TRANSLATION("fl.hp15_t", S5_LANG_ZH, "状态码与保存复位 (2/2)"),
-    TRANSLATION("fl.hp15_t", S5_LANG_EN, "Status Codes & Reset (2/2)"),
-    TRANSLATION("fl.hp15_m", S5_LANG_ZH, "改完按Q保存SD卡,下次开机自动恢复\n"
-                                         "重置数值请用本插件「重置参数默认」\n"
-                                         "关机自动逐字节还原,拔卡即纯原厂"),
+    TRANSLATION("fl.hp14_m", S5_LANG_ZH, "未稳:G0切频 G1未稳/暗室慢快门 TV快门 SV\n"
+                                         "M档:就绪=接管 拦TTL=在TTL 拦RDY0=未回电\n"
+                                         "Fn2:T心跳 S=2已预览 E=前部Fn2按键次数"),
+    TRANSLATION("fl.hp14_t", S5_LANG_EN, "Status Codes & Reset (1/2)"),
+    TRANSLATION("fl.hp14_t", S5_LANG_ZH, "状态码与保存复位 (1/2)"),
     TRANSLATION("fl.hp15_m", S5_LANG_EN, "Press Q to save config to SD card.\n"
                                          "Use 'Reset Tuning' to reset values.\n"
                                          "Power-off/pull SD restores stock."),
-    TRANSLATION("fl.hp16_t", S5_LANG_ZH, "TTL快速连拍说明"),
-    TRANSLATION("fl.hp16_t", S5_LANG_EN, "TTL Fast Burst Guide"),
-    TRANSLATION("fl.hp16_m", S5_LANG_ZH, "首张TTL测光,后续直接复用功率免预闪\n"
-                                         "松开快门即重置,单拍/HSS自动透传\n"
-                                         "可叠加TTL延迟优化,连拍宜用中低功率"),
+    TRANSLATION("fl.hp15_m", S5_LANG_ZH, "改完按Q保存SD卡,下次开机自动恢复\n"
+                                         "重置数值请用本插件「重置参数默认」\n"
+                                         "关机自动逐字节还原,拔卡即纯原厂"),
+    TRANSLATION("fl.hp15_t", S5_LANG_EN, "Status Codes & Reset (2/2)"),
+    TRANSLATION("fl.hp15_t", S5_LANG_ZH, "状态码与保存复位 (2/2)"),
     TRANSLATION("fl.hp16_m", S5_LANG_EN, "Meters shot 1, reuses TTL for burst.\n"
                                          "Resets on release; 1-shot/HSS bypass.\n"
                                          "Stacks w/ TTL Opt; use low-mid power."),
-
-    /* Help topic hints */
-    TRANSLATION("fl.ht0",    S5_LANG_ZH, "自适应/单闪/双闪"),
+    TRANSLATION("fl.hp16_m", S5_LANG_ZH, "首张TTL测光,后续直接复用功率免预闪\n"
+                                         "松开快门即重置,单拍/HSS自动透传\n"
+                                         "可叠加TTL延迟优化,连拍宜用中低功率"),
+    TRANSLATION("fl.hp16_t", S5_LANG_EN, "TTL Fast Burst Guide"),
+    TRANSLATION("fl.hp16_t", S5_LANG_ZH, "TTL快速连拍说明"),
+    TRANSLATION("fl.hp1_m",  S5_LANG_EN, "Disable TTL Opt for HSS (>1/250s).\n"
+                                         "Slow shutter (<1/120s) -> G1 (~55ms)\n"
+                                         "Wider aperture restores fast 1-PF."),
+    TRANSLATION("fl.hp1_m",  S5_LANG_ZH, "HSS高速同步(>1/250s)务必关TTL优化,防过曝\n"
+                                         "暗室小光圈慢于1/120s会回退未稳(G1),正常\n"
+                                         "回退约52-67ms,换大光圈稳1/120s可回极速"),
+    TRANSLATION("fl.hp1_t",  S5_LANG_EN, "Choosing TTL Mode (2/2)"),
+    TRANSLATION("fl.hp1_t",  S5_LANG_ZH, "TTL模式怎么选 (2/2)"),
+    TRANSLATION("fl.hp2_m",  S5_LANG_EN, "Reads bounce flag, sets Dv=+512.\n"
+                                         "Disable for old units with no flag,\n"
+                                         "misreads, or off-camera TTL flash."),
+    TRANSLATION("fl.hp2_m",  S5_LANG_ZH, "读取灯头直/跳闪,跳闪自动置Dv=+512\n"
+                                         "不向机身汇报跳闪状态的老灯、误判直/跳闪\n"
+                                         "或离机闪时,请关闭「跳闪标志识别」"),
+    TRANSLATION("fl.hp2_t",  S5_LANG_EN, "Bounce Detect Guide"),
+    TRANSLATION("fl.hp2_t",  S5_LANG_ZH, "跳闪标志识别说明"),
+    TRANSLATION("fl.hp3_m",  S5_LANG_EN, "Uses lens dist in direct flash to\n"
+                                         "prevent close blowout. Turn OFF for\n"
+                                         "off-cam, unflagged bounce/adapters."),
+    TRANSLATION("fl.hp3_m",  S5_LANG_ZH, "直闪时读镜头焦距算Dv,防近距预闪过曝\n"
+                                         "离机闪、不报跳闪的灯打跳闪、或转接/\n"
+                                         "副厂头距离上报不准时,请关闭此项"),
+    TRANSLATION("fl.hp3_t",  S5_LANG_EN, "Use Focus Distance (1/2)"),
+    TRANSLATION("fl.hp3_t",  S5_LANG_ZH, "应用对焦距离 (1/2)"),
+    TRANSLATION("fl.hp4_m",  S5_LANG_EN, "Manual lenses (no pins) & <50mm\n"
+                                         "auto-ignored (Dv=0); keep enabled.\n"
+                                         "Independent from Bounce Detect."),
+    TRANSLATION("fl.hp4_m",  S5_LANG_ZH, "无触点手动头及<50mm异常值已自动忽略\n"
+                                         "归零为Dv=0,无触点手动头无需手动关闭\n"
+                                         "与「跳闪标志识别」解耦,可按需独立开关"),
+    TRANSLATION("fl.hp4_t",  S5_LANG_EN, "Use Focus Distance (2/2)"),
+    TRANSLATION("fl.hp4_t",  S5_LANG_ZH, "应用对焦距离 (2/2)"),
+    TRANSLATION("fl.hp5_m",  S5_LANG_EN, "Locks fallback (-2EV) power to 280\n"
+                                         "instead of 192/135 at high ISO/near.\n"
+                                         "Prevents dark shots on old/3rd units."),
+    TRANSLATION("fl.hp5_m",  S5_LANG_ZH, "触发安全回退(-2EV)时锁定使用单闪功率280\n"
+                                         "不再随高ISO/近距降档到192或135\n"
+                                         "适合低功率非线性副厂灯/老灯,防回退偏暗"),
+    TRANSLATION("fl.hp5_t",  S5_LANG_EN, "Fallback Lock Power"),
+    TRANSLATION("fl.hp5_t",  S5_LANG_ZH, "回退锁单闪功率说明"),
+    TRANSLATION("fl.hp6_m",  S5_LANG_EN, "Guide for Adaptive pre-flash P.\n"
+                                         "Safe 1-PF/Dual use stock curves.\n"
+                                         "Safe 1-PF power (def 280) tunable."),
+    TRANSLATION("fl.hp6_m",  S5_LANG_ZH, "主要提供自适应档的预闪功率修改指南\n"
+                                         "单闪/双闪为原厂调教,较保守不易严重过曝\n"
+                                         "亦提供修改原厂单闪功率(默认280)选项"),
+    TRANSLATION("fl.hp6_t",  S5_LANG_EN, "Pre-Flash Power P (1/3)"),
+    TRANSLATION("fl.hp6_t",  S5_LANG_ZH, "预闪功率P调法 (1/3)"),
+    TRANSLATION("fl.hp7_m",  S5_LANG_EN, "Low/Mid/High sets P by blowout risk.\n"
+                                         "Higher risk = lower P (defaults:\n"
+                                         "271 / 192 / 135). Tune per flash."),
+    TRANSLATION("fl.hp7_m",  S5_LANG_ZH, "低/中/高风险是不同过曝风险下的预闪强度\n"
+                                         "风险越高数值越低(默认低271/中192/高135)\n"
+                                         "可根据闪光灯实际响应情况自行调整"),
+    TRANSLATION("fl.hp7_t",  S5_LANG_EN, "Pre-Flash Power P (2/3)"),
+    TRANSLATION("fl.hp7_t",  S5_LANG_ZH, "预闪功率P调法 (2/3)"),
+    TRANSLATION("fl.hp8_m",  S5_LANG_EN, "Overexposed: P too high -> lower it.\n"
+                                         "(Min effective P varies by flash.)\n"
+                                         "Unstable metering: raise P slightly."),
+    TRANSLATION("fl.hp8_m",  S5_LANG_ZH, "照片经常过曝:说明数值较高,调低数值\n"
+                                         "(注意不同闪光灯的最低有效数值不同)\n"
+                                         "测光不稳定:预闪太弱信噪比不足,适当调高"),
+    TRANSLATION("fl.hp8_t",  S5_LANG_EN, "Pre-Flash Power P (3/3)"),
+    TRANSLATION("fl.hp8_t",  S5_LANG_ZH, "预闪功率P调法 (3/3)"),
+    TRANSLATION("fl.hp9_m",  S5_LANG_EN, "Zones >=38k count bright; >=6 runs\n"
+                                         "stock -2EV fallback. If bright areas\n"
+                                         "clip: lower thresh(32-35k)/min(3-4)."),
+    TRANSLATION("fl.hp9_m",  S5_LANG_ZH, "144区亮度≥阈值(38k)计1亮区,满格数(6)回退\n"
+                                         "回退后走原厂-2EV防高光过曝\n"
+                                         "窗边/强光过曝:降阈值(32-35k)或减格数(3-4)"),
+    TRANSLATION("fl.hp9_t",  S5_LANG_EN, "Bright Fallback (1/2)"),
+    TRANSLATION("fl.hp9_t",  S5_LANG_ZH, "亮区回退参数 (1/2)"),
     TRANSLATION("fl.ht0",    S5_LANG_EN, "Adapt/1-PF/Dual"),
-    TRANSLATION("fl.ht1",    S5_LANG_ZH, "老灯/离机闪关闭"),
+    TRANSLATION("fl.ht0",    S5_LANG_ZH, "自适应/单闪/双闪"),
     TRANSLATION("fl.ht1",    S5_LANG_EN, "Off for old/remote"),
-    TRANSLATION("fl.ht2",    S5_LANG_ZH, "离机/不准时关闭"),
-    TRANSLATION("fl.ht2",    S5_LANG_EN, "Off if inaccurate"),
-    TRANSLATION("fl.ht3",    S5_LANG_ZH, "副厂/老灯保底"),
-    TRANSLATION("fl.ht3",    S5_LANG_EN, "Safe floor old/3rd"),
-    TRANSLATION("fl.ht4",    S5_LANG_ZH, "自适应档调参指南"),
-    TRANSLATION("fl.ht4",    S5_LANG_EN, "Adaptive tuning"),
-    TRANSLATION("fl.ht5",    S5_LANG_ZH, "阈值38k / 6格"),
-    TRANSLATION("fl.ht5",    S5_LANG_EN, "Thresh 38k / 6z"),
-    TRANSLATION("fl.ht6",    S5_LANG_ZH, "EVF 120fps策略"),
-    TRANSLATION("fl.ht6",    S5_LANG_EN, "EVF 120fps policy"),
-    TRANSLATION("fl.ht7",    S5_LANG_ZH, "机械H可达6.6fps"),
-    TRANSLATION("fl.ht7",    S5_LANG_EN, "Mech H up to 6.6fps"),
-    TRANSLATION("fl.ht8",    S5_LANG_ZH, "首张测光后续复用"),
-    TRANSLATION("fl.ht8",    S5_LANG_EN, "Meter 1st, reuse"),
-    TRANSLATION("fl.ht9",    S5_LANG_ZH, "机身必配两项"),
-    TRANSLATION("fl.ht9",    S5_LANG_EN, "2 camera settings"),
-    TRANSLATION("fl.ht10",   S5_LANG_ZH, "G0/G1/保存说明"),
+    TRANSLATION("fl.ht1",    S5_LANG_ZH, "老灯/离机闪关闭"),
     TRANSLATION("fl.ht10",   S5_LANG_EN, "G0/G1/Save info"),
-    TRANSLATION("fl.ht_view", S5_LANG_ZH, "查看"),
+    TRANSLATION("fl.ht10",   S5_LANG_ZH, "G0/G1/保存说明"),
+    TRANSLATION("fl.ht2",    S5_LANG_EN, "Off if inaccurate"),
+    TRANSLATION("fl.ht2",    S5_LANG_ZH, "离机/不准时关闭"),
+    TRANSLATION("fl.ht3",    S5_LANG_EN, "Safe floor old/3rd"),
+    TRANSLATION("fl.ht3",    S5_LANG_ZH, "副厂/老灯保底"),
+    TRANSLATION("fl.ht4",    S5_LANG_EN, "Adaptive tuning"),
+    TRANSLATION("fl.ht4",    S5_LANG_ZH, "自适应档调参指南"),
+    TRANSLATION("fl.ht5",    S5_LANG_EN, "Thresh 38k / 6z"),
+    TRANSLATION("fl.ht5",    S5_LANG_ZH, "阈值38k / 6格"),
+    TRANSLATION("fl.ht6",    S5_LANG_EN, "EVF 120fps policy"),
+    TRANSLATION("fl.ht6",    S5_LANG_ZH, "EVF 120fps策略"),
+    TRANSLATION("fl.ht7",    S5_LANG_EN, "Mech H up to 6.6fps"),
+    TRANSLATION("fl.ht7",    S5_LANG_ZH, "机械H可达6.6fps"),
+    TRANSLATION("fl.ht8",    S5_LANG_EN, "Meter 1st, reuse"),
+    TRANSLATION("fl.ht8",    S5_LANG_ZH, "首张测光后续复用"),
+    TRANSLATION("fl.ht9",    S5_LANG_EN, "2 camera settings"),
+    TRANSLATION("fl.ht9",    S5_LANG_ZH, "机身必配两项"),
     TRANSLATION("fl.ht_view", S5_LANG_EN, "View"),
+    TRANSLATION("fl.ht_view", S5_LANG_ZH, "查看"),
+    TRANSLATION("fl.item_amb_thr",     S5_LANG_EN, "Bright Fallback Thr"),
+    TRANSLATION("fl.item_amb_thr",     S5_LANG_ZH, "亮区回退阈值"),
+    TRANSLATION("fl.item_bounce",      S5_LANG_EN, "Bounce Detect"),
+    TRANSLATION("fl.item_bounce",      S5_LANG_ZH, "跳闪标志识别"),
+    TRANSLATION("fl.item_bright_z",    S5_LANG_EN, "Bright Fallback Zones"),
+    TRANSLATION("fl.item_bright_z",    S5_LANG_ZH, "亮区回退格数"),
+    TRANSLATION("fl.item_dist",        S5_LANG_EN, "Use Focus Dist"),
+    TRANSLATION("fl.item_dist",        S5_LANG_ZH, "应用对焦距离"),
+    TRANSLATION("fl.item_fb_lock",     S5_LANG_EN, "Fallback Lock P"),
+    TRANSLATION("fl.item_fb_lock",     S5_LANG_ZH, "回退锁单闪功率"),
+    TRANSLATION("fl.item_fn2",         S5_LANG_EN, "Fn2 Live Preview"),
+    TRANSLATION("fl.item_fn2",         S5_LANG_ZH, "Fn2实时预览"),
+    TRANSLATION("fl.item_fps",         S5_LANG_EN, "FPS Policy"),
+    TRANSLATION("fl.item_fps",         S5_LANG_ZH, "帧率策略"),
+    TRANSLATION("fl.item_mburst",      S5_LANG_EN, "M-Mode Burst Fix"),
+    TRANSLATION("fl.item_mburst",      S5_LANG_ZH, "M档连拍修复"),
+    TRANSLATION("fl.item_pf_fb",       S5_LANG_EN, "1-PF / Fallback P"),
+    TRANSLATION("fl.item_pf_fb",       S5_LANG_ZH, "单闪/回退功率"),
+    TRANSLATION("fl.item_pf_high",     S5_LANG_EN, "High-Risk PF P (Adapt)"),
+    TRANSLATION("fl.item_pf_high",     S5_LANG_ZH, "高风险预闪功率（自适应档）"),
+    TRANSLATION("fl.item_pf_low",      S5_LANG_EN, "Low-Risk PF P (Adapt)"),
+    TRANSLATION("fl.item_pf_low",      S5_LANG_ZH, "低风险预闪功率（自适应档）"),
+    TRANSLATION("fl.item_pf_mid",      S5_LANG_EN, "Mid-Risk PF P (Adapt)"),
+    TRANSLATION("fl.item_pf_mid",      S5_LANG_ZH, "中风险预闪功率（自适应档）"),
+    TRANSLATION("fl.item_reset_all",   S5_LANG_EN, "Restore All Stock"),
+    TRANSLATION("fl.item_reset_all",   S5_LANG_ZH, "全部恢复原厂"),
+    TRANSLATION("fl.item_reset_tune",  S5_LANG_EN, "Reset Tuning Defaults"),
+    TRANSLATION("fl.item_reset_tune",  S5_LANG_ZH, "重置参数默认"),
+    TRANSLATION("fl.item_st_dist",     S5_LANG_EN, "Head & Focus Dist"),
+    TRANSLATION("fl.item_st_dist",     S5_LANG_ZH, "灯头与对焦距"),
+    TRANSLATION("fl.item_st_fn2",      S5_LANG_EN, "Fn2 Preview"),
+    TRANSLATION("fl.item_st_fn2",      S5_LANG_ZH, "Fn2 预览状态"),
+    TRANSLATION("fl.item_st_fps",      S5_LANG_EN, "Live FPS"),
+    TRANSLATION("fl.item_st_fps",      S5_LANG_ZH, "实时帧率"),
+    TRANSLATION("fl.item_st_guards",   S5_LANG_EN, "Byte Guards"),
+    TRANSLATION("fl.item_st_guards",   S5_LANG_ZH, "字节守卫状态"),
+    TRANSLATION("fl.item_st_mb",       S5_LANG_EN, "M-Burst Stats"),
+    TRANSLATION("fl.item_st_mb",       S5_LANG_ZH, "M档连拍统计"),
+    TRANSLATION("fl.item_st_tb",       S5_LANG_EN, "TTL Fast Burst"),
+    TRANSLATION("fl.item_st_tb",       S5_LANG_ZH, "TTL快速连拍"),
+    TRANSLATION("fl.item_st_ttl",      S5_LANG_EN, "TTL Metering"),
+    TRANSLATION("fl.item_st_ttl",      S5_LANG_ZH, "TTL 测光状态"),
+    TRANSLATION("fl.item_tburst",      S5_LANG_EN, "TTL Burst Mode"),
+    TRANSLATION("fl.item_tburst",      S5_LANG_ZH, "TTL连拍模式"),
+    TRANSLATION("fl.item_ttl",         S5_LANG_EN, "TTL Latency Opt"),
+    TRANSLATION("fl.item_ttl",         S5_LANG_ZH, "TTL延迟优化"),
+    TRANSLATION("fl.item_ver",         S5_LANG_EN, "Plugin Version"),
+    TRANSLATION("fl.item_ver",         S5_LANG_ZH, "插件版本"),
+    TRANSLATION("fl.mb_0",             S5_LANG_EN, "Ready"),
+    TRANSLATION("fl.mb_0",             S5_LANG_ZH, "就绪"),
+    TRANSLATION("fl.mb_1",             S5_LANG_EN, "Off"),
+    TRANSLATION("fl.mb_1",             S5_LANG_ZH, "关"),
+    TRANSLATION("fl.mb_2",             S5_LANG_EN, "Blk:RDY0"),
+    TRANSLATION("fl.mb_2",             S5_LANG_ZH, "拦RDY0"),
+    TRANSLATION("fl.mb_3",             S5_LANG_EN, "Blk:TTL"),
+    TRANSLATION("fl.mb_3",             S5_LANG_ZH, "拦TTL"),
+    TRANSLATION("fl.mb_4",             S5_LANG_EN, "Blk:HND"),
+    TRANSLATION("fl.mb_4",             S5_LANG_ZH, "拦HND"),
+    TRANSLATION("fl.mb_5",             S5_LANG_EN, "Blk:CFG0"),
+    TRANSLATION("fl.mb_5",             S5_LANG_ZH, "拦CFG0"),
+    TRANSLATION("fl.st_bounce",        S5_LANG_EN, "Bounce "),
+    TRANSLATION("fl.st_bounce",        S5_LANG_ZH, "跳闪 "),
+    TRANSLATION("fl.st_direct",        S5_LANG_EN, "Direct "),
+    TRANSLATION("fl.st_direct",        S5_LANG_ZH, "直闪 "),
+    TRANSLATION("fl.st_dist_inf",      S5_LANG_EN, "Inf"),
+    TRANSLATION("fl.st_dist_inf",      S5_LANG_ZH, "无穷远"),
+    TRANSLATION("fl.st_dist_na",       S5_LANG_EN, "Dist N/A"),
+    TRANSLATION("fl.st_dist_na",       S5_LANG_ZH, "距离N/A"),
+    TRANSLATION("fl.st_dist_off",      S5_LANG_EN, "Dist Off"),
+    TRANSLATION("fl.st_dist_off",      S5_LANG_ZH, "距已关"),
+    TRANSLATION("fl.st_fn2_idle",      S5_LANG_EN, "Idle "),
+    TRANSLATION("fl.st_fn2_idle",      S5_LANG_ZH, "待 "),
+    TRANSLATION("fl.st_fn2_off",       S5_LANG_EN, "Off"),
+    TRANSLATION("fl.st_fn2_off",       S5_LANG_ZH, "未开启"),
+    TRANSLATION("fl.st_fn2_prev",      S5_LANG_EN, "Prev "),
+    TRANSLATION("fl.st_fn2_prev",      S5_LANG_ZH, "预览 "),
+    TRANSLATION("fl.st_fn2_sw",        S5_LANG_EN, "Sw "),
+    TRANSLATION("fl.st_fn2_sw",        S5_LANG_ZH, "切 "),
+    TRANSLATION("fl.st_fps_dfd",       S5_LANG_EN, " DFD:"),
+    TRANSLATION("fl.st_fps_dfd",       S5_LANG_ZH, " 护"),
+    TRANSLATION("fl.st_fps_sw",        S5_LANG_EN, "fps / sw "),
+    TRANSLATION("fl.st_fps_sw",        S5_LANG_ZH, "fps / 切"),
+    TRANSLATION("fl.st_guards_err",    S5_LANG_EN, "ErrCode="),
+    TRANSLATION("fl.st_guards_err",    S5_LANG_ZH, "异常码="),
+    TRANSLATION("fl.st_guards_ok",     S5_LANG_EN, "All Guards OK"),
+    TRANSLATION("fl.st_guards_ok",     S5_LANG_ZH, "全部守卫正常"),
+    TRANSLATION("fl.st_nobounce",      S5_LANG_EN, "NoBounce "),
+    TRANSLATION("fl.st_nobounce",      S5_LANG_ZH, "忽略跳闪 "),
+    TRANSLATION("fl.st_off",           S5_LANG_EN, "Off"),
+    TRANSLATION("fl.st_off",           S5_LANG_ZH, "关闭"),
+    TRANSLATION("fl.st_tb_reuse",      S5_LANG_EN, " R:"),
+    TRANSLATION("fl.st_tb_reuse",      S5_LANG_ZH, " 复"),
+    TRANSLATION("fl.st_ttl_dual",      S5_LANG_EN, "Dual Fast P=280"),
+    TRANSLATION("fl.st_ttl_dual",      S5_LANG_ZH, "双闪提速 P=280"),
+    TRANSLATION("fl.st_ttl_safe_pfx",  S5_LANG_EN, "Safe 1-PF P="),
+    TRANSLATION("fl.st_ttl_safe_pfx",  S5_LANG_ZH, "稳妥单闪 P="),
+    TRANSLATION("fl.tab",              S5_LANG_EN, "Flash Opt"),
+    TRANSLATION("fl.tab",              S5_LANG_ZH, "闪光灯优化"),
+    TRANSLATION("fl.tab_ctl",          S5_LANG_EN, "Controls"),
+    TRANSLATION("fl.tab_ctl",          S5_LANG_ZH, "功能开关"),
+    TRANSLATION("fl.tab_help",         S5_LANG_EN, "Help"),
+    TRANSLATION("fl.tab_help",         S5_LANG_ZH, "使用帮助"),
+    TRANSLATION("fl.tab_stat",         S5_LANG_EN, "Status"),
+    TRANSLATION("fl.tab_stat",         S5_LANG_ZH, "运行状态"),
+    TRANSLATION("fl.tab_tune",         S5_LANG_EN, "Tuning"),
+    TRANSLATION("fl.tab_tune",         S5_LANG_ZH, "参数调校"),
+    TRANSLATION("fl.tb_3",             S5_LANG_EN, "Blk:M"),
+    TRANSLATION("fl.tb_3",             S5_LANG_ZH, "拦M档"),
+    TRANSLATION("fl.tb_5",             S5_LANG_EN, "Blk:1Shot"),
+    TRANSLATION("fl.tb_5",             S5_LANG_ZH, "拦单拍"),
+    TRANSLATION("fl.tb_6",             S5_LANG_EN, "Blk:HSS"),
+    TRANSLATION("fl.tb_6",             S5_LANG_ZH, "拦HSS"),
+    TRANSLATION("fl.tb_7",             S5_LANG_EN, "Blk:RC"),
+    TRANSLATION("fl.tb_7",             S5_LANG_ZH, "拦RC"),
+    TRANSLATION("fl.tb_fast",          S5_LANG_EN, "Fast (1st TTL)"),
+    TRANSLATION("fl.tb_fast",          S5_LANG_ZH, "快速(首张测光)"),
+    TRANSLATION("fl.tb_stock",         S5_LANG_EN, "Stock/Shot"),
+    TRANSLATION("fl.tb_stock",         S5_LANG_ZH, "原厂逐张"),
+    TRANSLATION("fl.tier_0",           S5_LANG_EN, "Bright"),
+    TRANSLATION("fl.tier_0",           S5_LANG_ZH, "亮区"),
+    TRANSLATION("fl.tier_1",           S5_LANG_EN, "Fast-L"),
+    TRANSLATION("fl.tier_1",           S5_LANG_ZH, "极速低"),
+    TRANSLATION("fl.tier_2",           S5_LANG_EN, "Fast-M"),
+    TRANSLATION("fl.tier_2",           S5_LANG_ZH, "极速中"),
+    TRANSLATION("fl.tier_3",           S5_LANG_EN, "Fast-H"),
+    TRANSLATION("fl.tier_3",           S5_LANG_ZH, "极速高"),
+    TRANSLATION("fl.tier_4",           S5_LANG_EN, "Unstbl"),
+    TRANSLATION("fl.tier_4",           S5_LANG_ZH, "未稳"),
+    TRANSLATION("fl.tier_5",           S5_LANG_EN, "Close"),
+    TRANSLATION("fl.tier_5",           S5_LANG_ZH, "近距"),
+    TRANSLATION("fl.tier_idle",        S5_LANG_EN, "Idle"),
+    TRANSLATION("fl.tier_idle",        S5_LANG_ZH, "待机"),
+    TRANSLATION("fl.toast_fn2_fail",   S5_LANG_EN, "Fn2 preview hook failed, rolled back"),
+    TRANSLATION("fl.toast_fn2_fail",   S5_LANG_ZH, "Fn2 预览挂钩失败，已回滚"),
+    TRANSLATION("fl.toast_fn2_on",     S5_LANG_EN, "Set camera Fn2=Off & Const.Preview=ON"),
+    TRANSLATION("fl.toast_fn2_on",     S5_LANG_ZH, "需设机身 Fn2=关 且 始终显示预览=开"),
+    TRANSLATION("fl.toast_fps_fail",   S5_LANG_EN, "FPS hook verify failed, rolled back"),
+    TRANSLATION("fl.toast_fps_fail",   S5_LANG_ZH, "帧率钩子校验失败，已回滚"),
+    TRANSLATION("fl.toast_mb_fail",    S5_LANG_EN, "M-Burst hook failed, rolled back"),
+    TRANSLATION("fl.toast_mb_fail",    S5_LANG_ZH, "M档连拍挂钩失败，已回滚"),
+    TRANSLATION("fl.toast_mb_on",      S5_LANG_EN, "M-Burst ON (TTL/Off auto-bypass)"),
+    TRANSLATION("fl.toast_mb_on",      S5_LANG_ZH, "M档连拍已开启 (TTL/关闪自动透传)"),
+    TRANSLATION("fl.toast_pf_fail",    S5_LANG_EN, "Single-flash write failed, aborted"),
+    TRANSLATION("fl.toast_pf_fail",    S5_LANG_ZH, "单闪功率写入失败，已中止"),
+    TRANSLATION("fl.toast_reset_err",  S5_LANG_EN, "Partial restore error, check status"),
+    TRANSLATION("fl.toast_reset_err",  S5_LANG_ZH, "部分补丁回滚异常，请检查状态"),
+    TRANSLATION("fl.toast_reset_ok",   S5_LANG_EN, "All flash patches restored to stock"),
+    TRANSLATION("fl.toast_reset_ok",   S5_LANG_ZH, "全部闪光灯补丁已逐字节回滚原厂"),
+    TRANSLATION("fl.toast_tb_fail",    S5_LANG_EN, "TTL Fast Burst hook failed, rolled back"),
+    TRANSLATION("fl.toast_tb_fail",    S5_LANG_ZH, "TTL快速连拍挂钩失败，已回滚"),
+    TRANSLATION("fl.toast_tb_on",      S5_LANG_EN, "TTL Fast Burst: meter 1st, reuse rest"),
+    TRANSLATION("fl.toast_tb_on",      S5_LANG_ZH, "TTL快速连拍: 首张测光, 后续复用"),
+    TRANSLATION("fl.toast_ttl_fail",   S5_LANG_EN, "TTL patch verify failed, aborted"),
+    TRANSLATION("fl.toast_ttl_fail",   S5_LANG_ZH, "TTL 补丁字节校验失败，已中止"),
+    TRANSLATION("fl.toast_tune_reset", S5_LANG_EN, "TTL tuning reset to defaults"),
+    TRANSLATION("fl.toast_tune_reset", S5_LANG_ZH, "TTL 调校参数已恢复默认"),
+    TRANSLATION("fl.ttl_adapt",        S5_LANG_EN, "Adaptive v4.5"),
+    TRANSLATION("fl.ttl_adapt",        S5_LANG_ZH, "自适应 v4.5"),
+    TRANSLATION("fl.ttl_dual",         S5_LANG_EN, "Dual Fast"),
+    TRANSLATION("fl.ttl_dual",         S5_LANG_ZH, "双闪提速"),
+    TRANSLATION("fl.ttl_off",          S5_LANG_EN, "Stock Off"),
+    TRANSLATION("fl.ttl_off",          S5_LANG_ZH, "原厂关闭"),
+    TRANSLATION("fl.ttl_safe",         S5_LANG_EN, "Safe 1-PF"),
+    TRANSLATION("fl.ttl_safe",         S5_LANG_ZH, "稳妥单闪"),
+    TRANSLATION("fl.unit_zone",        S5_LANG_EN, "z"),
+    TRANSLATION("fl.unit_zone",        S5_LANG_ZH, "格"),
 };
 
 typedef uint32_t (*mb_fn4_t)(uint32_t r0, uint32_t r1, uint32_t r2, uint32_t r3);

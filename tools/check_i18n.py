@@ -280,6 +280,7 @@ def main() -> int:
     # key -> { lang -> (rel_path, line_no, text) }
     registry: dict[str, dict[str, tuple[str, int, str]]] = defaultdict(dict)
     table_counts: dict[str, int] = defaultdict(int)
+    file_key_order: dict[str, list[tuple[int, str]]] = defaultdict(list)
     total_table_arrays = 0
     file_stripped: dict[Path, str] = {}
 
@@ -307,30 +308,30 @@ def main() -> int:
                 f"{rel}:{ln}: legacy i18n symbol '{m.group(1)}()' is forbidden; use TRANSLATION() + key lookup"
             )
 
-        # 2. Parse TRANSLATION(key, lang_id, text) and S5_TRANSLATION(...)
-        for mname in ("TRANSLATION", "S5_TRANSLATION"):
-            for ln, raw_args in find_calls(clean, rf"\b{mname}\s*\("):
-                args = split_c_args(raw_args)
-                if len(args) != 3:
-                    errors.append(f"{rel}:{ln}: {mname}() expects 3 arguments, got {len(args)}")
-                    continue
-                key = decode_c_string_literal(args[0])
-                lang = args[1].strip()
-                text = decode_c_string_literal(args[2])
-                if key is None or key == "":
-                    errors.append(f"{rel}:{ln}: invalid or empty translation key: {args[0]}")
-                    continue
-                if text is None or text == "":
-                    errors.append(f"{rel}:{ln}: invalid or empty translation text for key '{key}' ({lang})")
-                    continue
-                if lang in registry[key]:
-                    prev_rel, prev_ln, _ = registry[key][lang]
-                    errors.append(
-                        f"{rel}:{ln}: duplicate ({key}, {lang}) — already declared at {prev_rel}:{prev_ln}"
-                    )
-                    continue
-                registry[key][lang] = (rel, ln, text)
-                table_counts[rel] += 1
+        # 2. Parse TRANSLATION(key, lang_id, text) and S5_TRANSLATION(...) in source-line order
+        for ln, raw_args in find_calls(clean, r"\b(?:S5_)?TRANSLATION\s*\("):
+            args = split_c_args(raw_args)
+            if len(args) != 3:
+                errors.append(f"{rel}:{ln}: TRANSLATION() expects 3 arguments, got {len(args)}")
+                continue
+            key = decode_c_string_literal(args[0])
+            lang = args[1].strip()
+            text = decode_c_string_literal(args[2])
+            if key is None or key == "":
+                errors.append(f"{rel}:{ln}: invalid or empty translation key: {args[0]}")
+                continue
+            if text is None or text == "":
+                errors.append(f"{rel}:{ln}: invalid or empty translation text for key '{key}' ({lang})")
+                continue
+            if lang in registry[key]:
+                prev_rel, prev_ln, _ = registry[key][lang]
+                errors.append(
+                    f"{rel}:{ln}: duplicate ({key}, {lang}) — already declared at {prev_rel}:{prev_ln}"
+                )
+                continue
+            registry[key][lang] = (rel, ln, text)
+            table_counts[rel] += 1
+            file_key_order[rel].append((ln, key))
 
         if table_counts.get(rel, 0) > 0:
             arr_cnt = len(table_decl_re.findall(clean))
@@ -339,6 +340,17 @@ def main() -> int:
                 errors.append(
                     f"{rel}: declares {table_counts[rel]} TRANSLATION() entries but never registers its table"
                 )
+            # Enforce ascending UTF-8 byte order so every built-in table hits O(log N) binary search
+            ordered = file_key_order[rel]
+            for idx in range(1, len(ordered)):
+                prev_ln, prev_k = ordered[idx - 1]
+                cur_ln, cur_k = ordered[idx]
+                if prev_k.encode("utf-8") > cur_k.encode("utf-8"):
+                    errors.append(
+                        f"{rel}:{cur_ln}: key '{cur_k}' out of ascending order after '{prev_k}' (line {prev_ln}); "
+                        f"keep built-in S5TrEntry tables sorted for O(log N) lookup"
+                    )
+                    break
 
     # 3. Enforce key naming convention:
     #    - Core / SDK keys MUST use "CORE.<key>"

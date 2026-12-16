@@ -146,30 +146,28 @@ static volatile uint32_t s_dialog_seq = 0u;
 static void          *s_dialog_ctx = 0;
 static void         (*s_dialog_cb)(void *ctx, int32_t btn_idx) = 0;
 
-#define S5_TR_BLOOM_WORDS       128u /* 4,096 bits = 512 B .bss */
-#define S5_TR_PREFIX_MAX        12u
+#define S5_TR_PREFIX_MAX        8u
 
 typedef struct {
     uint8_t          used;
     int8_t           owner_slot;
     uint8_t          prefix_len;
-    uint8_t          pad;
+    uint8_t          sorted;     /* 1 if entries[] is sorted ascending by key -> O(log N) lookup */
     char             prefix[S5_TR_PREFIX_MAX];
     const S5TrEntry *entries;
     uint32_t         count;
 } S5TrTableSlot;
 
 static S5TrTableSlot     s_tr_tables[S5_TR_MAX_TABLES];
-static volatile uint32_t s_tr_bloom[S5_TR_BLOOM_WORDS];
-static uint32_t          s_tr_bloom_stage[S5_TR_BLOOM_WORDS]; /* Writer-only staging under s_ui_tbl_lock */
-static volatile uint32_t s_tr_seq = 0u; /* Seqlock: odd=writing, even=stable */
+static volatile uint32_t s_tr_ch0_mask[4]; /* 16 B first-byte fast-reject mask (bit 0 = non-ASCII >= 0x80) */
+static volatile uint32_t s_tr_hi  = 0u;    /* Highest active slot index + 1 */
+static volatile uint32_t s_tr_seq = 0u;    /* Seqlock: odd=writing, even=stable */
 
 static S5UiHandle     s_sys_l2_plgs   = S5_UI_INVALID_HANDLE;
 static S5UiHandle     s_sys_l2_keymap = S5_UI_INVALID_HANDLE;
-static char           s_act_labels[2][S5_KEY_MAX_ACTIONS][48];
-static uint8_t        s_act_label_bank = 0u;
-static volatile uint8_t s_lang_mode     = S5_LANG_MODE_AUTO;
-static volatile uint8_t s_last_eff_lang = 0xFFu;
+static char           s_act_labels[S5_KEY_MAX_ACTIONS][48];
+static volatile uint8_t s_lang_mode   = S5_LANG_MODE_AUTO;
+static uint8_t        s_last_poll_lang = 0xFFu;
 static char                 s_plg_row_labels[2][S5_PLUGIN_CATALOG_MAX][S5_PLUGIN_NAME_MAX];
 static S5PluginCatalogEntry s_plg_snap[S5_PLUGIN_CATALOG_MAX];
 static uint8_t              s_plg_label_bank      = 0u;
@@ -267,178 +265,178 @@ static const uint16_t k_menu_title_luminol[8] = {
 /* ========================= CORE TRANSLATION TABLE (ZH / EN + EXTENSIBLE) ========================= */
 
 static const S5TrEntry k_core_tr[] = {
-    TRANSLATION("CORE.on",                  S5_LANG_ZH, "开启"),
-    TRANSLATION("CORE.on",                  S5_LANG_EN, "ON"),
-    TRANSLATION("CORE.off",                 S5_LANG_ZH, "关闭"),
-    TRANSLATION("CORE.off",                 S5_LANG_EN, "OFF"),
-    TRANSLATION("CORE.run",                 S5_LANG_ZH, "执行"),
-    TRANSLATION("CORE.run",                 S5_LANG_EN, "Run"),
-    TRANSLATION("CORE.ok",                  S5_LANG_ZH, "确定"),
-    TRANSLATION("CORE.ok",                  S5_LANG_EN, "OK"),
-    TRANSLATION("CORE.cancel",              S5_LANG_ZH, "取消"),
-    TRANSLATION("CORE.cancel",              S5_LANG_EN, "Cancel"),
-    TRANSLATION("CORE.close",               S5_LANG_ZH, "关闭"),
-    TRANSLATION("CORE.close",               S5_LANG_EN, "Close"),
-    TRANSLATION("CORE.reset_btn",           S5_LANG_ZH, "确认"),
-    TRANSLATION("CORE.reset_btn",           S5_LANG_EN, "Reset"),
-    TRANSLATION("CORE.notice",              S5_LANG_ZH, "提示"),
-    TRANSLATION("CORE.notice",              S5_LANG_EN, "Notice"),
-    TRANSLATION("CORE.unknown",             S5_LANG_ZH, "未知"),
-    TRANSLATION("CORE.unknown",             S5_LANG_EN, "Unknown"),
-    TRANSLATION("CORE.empty_cat",           S5_LANG_ZH, "当前分类暂无项目"),
-    TRANSLATION("CORE.empty_cat",           S5_LANG_EN, "No items in this category"),
-    TRANSLATION("CORE.root_tab",            S5_LANG_ZH, "插件功能"),
-    TRANSLATION("CORE.root_tab",            S5_LANG_EN, "Plugins"),
-    TRANSLATION("CORE.settings",            S5_LANG_ZH, "全局设置"),
-    TRANSLATION("CORE.settings",            S5_LANG_EN, "Settings"),
-    TRANSLATION("CORE.plg_mgr",             S5_LANG_ZH, "插件管理"),
-    TRANSLATION("CORE.plg_mgr",             S5_LANG_EN, "Plugins"),
-    TRANSLATION("CORE.cfg_mgr",             S5_LANG_ZH, "配置管理"),
-    TRANSLATION("CORE.cfg_mgr",             S5_LANG_EN, "Config"),
-    TRANSLATION("CORE.keymap",              S5_LANG_ZH, "按键映射"),
-    TRANSLATION("CORE.keymap",              S5_LANG_EN, "Keymap"),
-    TRANSLATION("CORE.save_cfg",            S5_LANG_ZH, "保存当前配置"),
-    TRANSLATION("CORE.save_cfg",            S5_LANG_EN, "Save Config"),
-    TRANSLATION("CORE.reset_def",           S5_LANG_ZH, "恢复默认设置"),
-    TRANSLATION("CORE.reset_def",           S5_LANG_EN, "Reset Defaults"),
-    TRANSLATION("CORE.reset_msg",           S5_LANG_ZH, "确定将所有插件的设置\n恢复为默认值吗？"),
-    TRANSLATION("CORE.reset_msg",           S5_LANG_EN, "Reset all plugin settings\nto default values?"),
-    TRANSLATION("CORE.reset_done",          S5_LANG_ZH, "已恢复默认"),
-    TRANSLATION("CORE.reset_done",          S5_LANG_EN, "Defaults restored"),
-    TRANSLATION("CORE.active_plgs",         S5_LANG_ZH, "已启用插件数"),
     TRANSLATION("CORE.active_plgs",         S5_LANG_EN, "Active Plugins"),
-    TRANSLATION("CORE.debug_log",           S5_LANG_ZH, "调试日志"),
-    TRANSLATION("CORE.debug_log",           S5_LANG_EN, "Debug Log"),
-    TRANSLATION("CORE.ui_lang",             S5_LANG_ZH, "界面语言"),
-    TRANSLATION("CORE.ui_lang",             S5_LANG_EN, "UI Language"),
-    TRANSLATION("CORE.lang_auto",           S5_LANG_ZH, "跟随系统"),
-    TRANSLATION("CORE.lang_auto",           S5_LANG_EN, "Auto (System)"),
-    TRANSLATION("CORE.disp.full_text",      S5_LANG_ZH, "完整内容"),
-    TRANSLATION("CORE.disp.full_text",      S5_LANG_EN, "Full Text"),
-    TRANSLATION("CORE.disp.full_name",      S5_LANG_ZH, "完整名称"),
-    TRANSLATION("CORE.disp.full_name",      S5_LANG_EN, "Full Name"),
-    TRANSLATION("CORE.disp.already_full",   S5_LANG_ZH, "当前文本已完整显示"),
-    TRANSLATION("CORE.disp.already_full",   S5_LANG_EN, "Text already fully visible"),
-    TRANSLATION("CORE.plg.ok",              S5_LANG_ZH, "已启用"),
-    TRANSLATION("CORE.plg.ok",              S5_LANG_EN, "Active"),
-    TRANSLATION("CORE.plg.unloaded",        S5_LANG_ZH, "已卸载"),
-    TRANSLATION("CORE.plg.unloaded",        S5_LANG_EN, "Unloaded"),
-    TRANSLATION("CORE.plg.quiescing",       S5_LANG_ZH, "正在静默"),
-    TRANSLATION("CORE.plg.quiescing",       S5_LANG_EN, "Quiescing"),
-    TRANSLATION("CORE.plg.err_open",        S5_LANG_ZH, "失败:未找到"),
-    TRANSLATION("CORE.plg.err_open",        S5_LANG_EN, "Err:Missing"),
-    TRANSLATION("CORE.plg.err_hdr",         S5_LANG_ZH, "失败:格式错"),
-    TRANSLATION("CORE.plg.err_hdr",         S5_LANG_EN, "Err:Format"),
-    TRANSLATION("CORE.plg.err_crc",         S5_LANG_ZH, "失败:CRC错"),
-    TRANSLATION("CORE.plg.err_crc",         S5_LANG_EN, "Err:CRC"),
-    TRANSLATION("CORE.plg.err_oom",         S5_LANG_ZH, "失败:内存满"),
-    TRANSLATION("CORE.plg.err_oom",         S5_LANG_EN, "Err:OOM"),
-    TRANSLATION("CORE.plg.err_reloc",       S5_LANG_ZH, "失败:重定位"),
-    TRANSLATION("CORE.plg.err_reloc",       S5_LANG_EN, "Err:Reloc"),
-    TRANSLATION("CORE.plg.err_init",        S5_LANG_ZH, "失败:初始化"),
-    TRANSLATION("CORE.plg.err_init",        S5_LANG_EN, "Err:Init"),
-    TRANSLATION("CORE.plg.err_unk",         S5_LANG_ZH, "失败:未知"),
-    TRANSLATION("CORE.plg.err_unk",         S5_LANG_EN, "Err:Unknown"),
-    TRANSLATION("CORE.plg.off_reboot",      S5_LANG_ZH, "待重启关闭"),
-    TRANSLATION("CORE.plg.off_reboot",      S5_LANG_EN, "Off on Reboot"),
-    TRANSLATION("CORE.plg.on_reboot",       S5_LANG_ZH, "待重启启用"),
-    TRANSLATION("CORE.plg.on_reboot",       S5_LANG_EN, "On on Reboot"),
-    TRANSLATION("CORE.plg.disabled",        S5_LANG_ZH, "已关闭"),
-    TRANSLATION("CORE.plg.disabled",        S5_LANG_EN, "Disabled"),
-    TRANSLATION("CORE.plg.none",            S5_LANG_ZH, "当前无可用插件"),
-    TRANSLATION("CORE.plg.none",            S5_LANG_EN, "No Plugins Found"),
-    TRANSLATION("CORE.plg.mods_empty",      S5_LANG_ZH, "MODS 无插件"),
-    TRANSLATION("CORE.plg.mods_empty",      S5_LANG_EN, "MODS empty"),
-    TRANSLATION("CORE.plg.no_s5p",          S5_LANG_ZH, "未发现 .s5p"),
-    TRANSLATION("CORE.plg.no_s5p",          S5_LANG_EN, "No .s5p found"),
-    TRANSLATION("CORE.plg.order",           S5_LANG_ZH, "序号: #"),
-    TRANSLATION("CORE.plg.order",           S5_LANG_EN, "Order: #"),
-    TRANSLATION("CORE.plg.state",           S5_LANG_ZH, "  状态: "),
-    TRANSLATION("CORE.plg.state",           S5_LANG_EN, "  State: "),
-    TRANSLATION("CORE.plg.ok_code",         S5_LANG_ZH, "已启用\n代码: "),
-    TRANSLATION("CORE.plg.ok_code",         S5_LANG_EN, "Active\nCode: "),
-    TRANSLATION("CORE.plg.off_code",        S5_LANG_ZH, "待重启关闭\n代码: "),
-    TRANSLATION("CORE.plg.off_code",        S5_LANG_EN, "Off on Reboot\nCode: "),
-    TRANSLATION("CORE.plg.bss",             S5_LANG_ZH, " B  数据: "),
-    TRANSLATION("CORE.plg.bss",             S5_LANG_EN, " B  BSS: "),
-    TRANSLATION("CORE.plg.base",            S5_LANG_ZH, " B\n基址: "),
-    TRANSLATION("CORE.plg.base",            S5_LANG_EN, " B\nBase: "),
-    TRANSLATION("CORE.plg.hint_active",     S5_LANG_ZH, "\nSET开关 · 拨轮调序(重启生效)"),
-    TRANSLATION("CORE.plg.hint_active",     S5_LANG_EN, "\nSET: Toggle · Dial: Reorder (Reboot)"),
-    TRANSLATION("CORE.plg.hint_pend",       S5_LANG_ZH, "待重启启用\n已排入启动清单 · 拨轮可调序\n重启相机后正式加载"),
-    TRANSLATION("CORE.plg.hint_pend",       S5_LANG_EN, "Pending Reboot\nQueued in LIST.TXT · Dial to reorder\nLoads on next reboot"),
-    TRANSLATION("CORE.plg.hint_dis",        S5_LANG_ZH, "已关闭\n配置已保留在 KV 中\nSET一键启用(重启生效)"),
-    TRANSLATION("CORE.plg.hint_dis",        S5_LANG_EN, "Disabled\nConfig kept in KV store\nPress SET to enable (reboot)"),
-    TRANSLATION("CORE.plg.err_code",        S5_LANG_ZH, "\n错误码: "),
-    TRANSLATION("CORE.plg.err_code",        S5_LANG_EN, "\nCode: "),
-    TRANSLATION("CORE.plg.err_rc",          S5_LANG_ZH, "  返回: "),
-    TRANSLATION("CORE.plg.err_rc",          S5_LANG_EN, "  RC: "),
-    TRANSLATION("CORE.plg.hint_err",        S5_LANG_ZH, "\nSET开关 · 修改后重启生效"),
-    TRANSLATION("CORE.plg.hint_err",        S5_LANG_EN, "\nSET: Toggle (Reboot to apply)"),
-    TRANSLATION("CORE.plg.max24",           S5_LANG_ZH, "已达 24 插件上限"),
-    TRANSLATION("CORE.plg.max24",           S5_LANG_EN, "Max 24 plugins reached"),
-    TRANSLATION("CORE.plg.en_pre",          S5_LANG_ZH, "已启用 #"),
-    TRANSLATION("CORE.plg.en_pre",          S5_LANG_EN, "Enabled #"),
-    TRANSLATION("CORE.plg.en_suf",          S5_LANG_ZH, "，重启后生效"),
-    TRANSLATION("CORE.plg.en_suf",          S5_LANG_EN, " (reboot)"),
-    TRANSLATION("CORE.plg.dis_pre",         S5_LANG_ZH, "已关闭 "),
-    TRANSLATION("CORE.plg.dis_pre",         S5_LANG_EN, "Disabled "),
-    TRANSLATION("CORE.plg.dis_suf",         S5_LANG_ZH, "，重启生效"),
-    TRANSLATION("CORE.plg.dis_suf",         S5_LANG_EN, " (reboot)"),
-    TRANSLATION("CORE.plg.only_en_move",    S5_LANG_ZH, "仅已启用插件可调序"),
-    TRANSLATION("CORE.plg.only_en_move",    S5_LANG_EN, "Enable plugin to reorder"),
-    TRANSLATION("CORE.plg.reboot_tag",      S5_LANG_ZH, " (重启生效)"),
-    TRANSLATION("CORE.plg.reboot_tag",      S5_LANG_EN, " (reboot)"),
-    TRANSLATION("CORE.plg.found_pre",       S5_LANG_ZH, "新发现 "),
-    TRANSLATION("CORE.plg.found_pre",       S5_LANG_EN, "Found "),
-    TRANSLATION("CORE.plg.found_suf",       S5_LANG_ZH, " 个插件"),
-    TRANSLATION("CORE.plg.found_suf",       S5_LANG_EN, " new plugin(s)"),
-    TRANSLATION("CORE.list.save_fail",      S5_LANG_ZH, "清单保存失败：无 SD 卡"),
-    TRANSLATION("CORE.list.save_fail",      S5_LANG_EN, "LIST save failed: No SD"),
-    TRANSLATION("CORE.list.saved",          S5_LANG_ZH, "清单已保存，重启后生效"),
-    TRANSLATION("CORE.list.saved",          S5_LANG_EN, "LIST saved (reboot)"),
-    TRANSLATION("CORE.cfg.saved_log",       S5_LANG_ZH, "配置与日志已保存到 SD 卡"),
-    TRANSLATION("CORE.cfg.saved_log",       S5_LANG_EN, "Config & log saved to SD"),
-    TRANSLATION("CORE.cfg.saved",           S5_LANG_ZH, "配置已保存到 SD 卡"),
-    TRANSLATION("CORE.cfg.saved",           S5_LANG_EN, "Config saved to SD"),
-    TRANSLATION("CORE.cfg.save_fail",       S5_LANG_ZH, "保存失败：无 SD 卡"),
+    TRANSLATION("CORE.active_plgs",         S5_LANG_ZH, "已启用插件数"),
+    TRANSLATION("CORE.cancel",              S5_LANG_EN, "Cancel"),
+    TRANSLATION("CORE.cancel",              S5_LANG_ZH, "取消"),
     TRANSLATION("CORE.cfg.save_fail",       S5_LANG_EN, "Save failed: No SD"),
-    TRANSLATION("CORE.key.cancel",          S5_LANG_ZH, "已取消按键绑定"),
-    TRANSLATION("CORE.key.cancel",          S5_LANG_EN, "Key binding cancelled"),
-    TRANSLATION("CORE.key.bound_pre",       S5_LANG_ZH, "已绑定: "),
-    TRANSLATION("CORE.key.bound_pre",       S5_LANG_EN, "Bound: "),
-    TRANSLATION("CORE.key.generic",         S5_LANG_ZH, "按键"),
-    TRANSLATION("CORE.key.generic",         S5_LANG_EN, "Key"),
-    TRANSLATION("CORE.key.conflict_p",      S5_LANG_ZH, "(冲突)"),
-    TRANSLATION("CORE.key.conflict_p",      S5_LANG_EN, "(Conflict)"),
-    TRANSLATION("CORE.key.conflict_b",      S5_LANG_ZH, "[冲突]"),
-    TRANSLATION("CORE.key.conflict_b",      S5_LANG_EN, "[!]"),
-    TRANSLATION("CORE.key.spy_exit",        S5_LANG_ZH, "已退出按键监听"),
-    TRANSLATION("CORE.key.spy_exit",        S5_LANG_EN, "Key spy exited"),
-    TRANSLATION("CORE.key.cap_pre",         S5_LANG_ZH, "捕获: "),
-    TRANSLATION("CORE.key.cap_pre",         S5_LANG_EN, "Key: "),
-    TRANSLATION("CORE.key.unbound",         S5_LANG_ZH, "未绑定"),
-    TRANSLATION("CORE.key.unbound",         S5_LANG_EN, "Unbound"),
-    TRANSLATION("CORE.key.chord",           S5_LANG_ZH, "组合"),
-    TRANSLATION("CORE.key.chord",           S5_LANG_EN, "Chord"),
-    TRANSLATION("CORE.key.bound",           S5_LANG_ZH, "已绑定"),
-    TRANSLATION("CORE.key.bound",           S5_LANG_EN, "Bound"),
-    TRANSLATION("CORE.key.learn_msg",       S5_LANG_ZH, "请按下要绑定的按键\n(支持按住修饰键组合)\n半按快门取消"),
-    TRANSLATION("CORE.key.learn_msg",       S5_LANG_EN, "Press key to bind\n(Hold modifier for chord)\nHalf-shutter to cancel"),
-    TRANSLATION("CORE.key.press_set",       S5_LANG_ZH, "按SET捕获"),
-    TRANSLATION("CORE.key.press_set",       S5_LANG_EN, "Press SET"),
-    TRANSLATION("CORE.key.spy_msg",         S5_LANG_ZH, "按键监听模式已开启\n请按任意物理键查看定义\n半按快门取消"),
-    TRANSLATION("CORE.key.spy_msg",         S5_LANG_EN, "Key spy active\nPress any button to inspect\nHalf-shutter to cancel"),
-    TRANSLATION("CORE.key.spy_title",       S5_LANG_ZH, "按键诊断监听"),
-    TRANSLATION("CORE.key.spy_title",       S5_LANG_EN, "Key Diagnostics"),
-    TRANSLATION("CORE.key.no_act",          S5_LANG_ZH, "暂无可绑定动作"),
-    TRANSLATION("CORE.key.no_act",          S5_LANG_EN, "No Bindable Actions"),
-    TRANSLATION("CORE.devlink.loaded",      S5_LANG_ZH, "DevLink: 插件已热加载"),
+    TRANSLATION("CORE.cfg.save_fail",       S5_LANG_ZH, "保存失败：无 SD 卡"),
+    TRANSLATION("CORE.cfg.saved",           S5_LANG_EN, "Config saved to SD"),
+    TRANSLATION("CORE.cfg.saved",           S5_LANG_ZH, "配置已保存到 SD 卡"),
+    TRANSLATION("CORE.cfg.saved_log",       S5_LANG_EN, "Config & log saved to SD"),
+    TRANSLATION("CORE.cfg.saved_log",       S5_LANG_ZH, "配置与日志已保存到 SD 卡"),
+    TRANSLATION("CORE.cfg_mgr",             S5_LANG_EN, "Config"),
+    TRANSLATION("CORE.cfg_mgr",             S5_LANG_ZH, "配置管理"),
+    TRANSLATION("CORE.close",               S5_LANG_EN, "Close"),
+    TRANSLATION("CORE.close",               S5_LANG_ZH, "关闭"),
+    TRANSLATION("CORE.debug_log",           S5_LANG_EN, "Debug Log"),
+    TRANSLATION("CORE.debug_log",           S5_LANG_ZH, "调试日志"),
     TRANSLATION("CORE.devlink.loaded",      S5_LANG_EN, "DevLink: Plugin loaded"),
-    TRANSLATION("CORE.devlink.unloaded",    S5_LANG_ZH, "DevLink: 插件已卸载"),
+    TRANSLATION("CORE.devlink.loaded",      S5_LANG_ZH, "DevLink: 插件已热加载"),
     TRANSLATION("CORE.devlink.unloaded",    S5_LANG_EN, "DevLink: Plugin unloaded"),
-    TRANSLATION("CORE.net.need_base",       S5_LANG_ZH, "需要NET底座固件(未检测到s5netd)"),
+    TRANSLATION("CORE.devlink.unloaded",    S5_LANG_ZH, "DevLink: 插件已卸载"),
+    TRANSLATION("CORE.disp.already_full",   S5_LANG_EN, "Text already fully visible"),
+    TRANSLATION("CORE.disp.already_full",   S5_LANG_ZH, "当前文本已完整显示"),
+    TRANSLATION("CORE.disp.full_name",      S5_LANG_EN, "Full Name"),
+    TRANSLATION("CORE.disp.full_name",      S5_LANG_ZH, "完整名称"),
+    TRANSLATION("CORE.disp.full_text",      S5_LANG_EN, "Full Text"),
+    TRANSLATION("CORE.disp.full_text",      S5_LANG_ZH, "完整内容"),
+    TRANSLATION("CORE.empty_cat",           S5_LANG_EN, "No items in this category"),
+    TRANSLATION("CORE.empty_cat",           S5_LANG_ZH, "当前分类暂无项目"),
+    TRANSLATION("CORE.key.bound",           S5_LANG_EN, "Bound"),
+    TRANSLATION("CORE.key.bound",           S5_LANG_ZH, "已绑定"),
+    TRANSLATION("CORE.key.bound_pre",       S5_LANG_EN, "Bound: "),
+    TRANSLATION("CORE.key.bound_pre",       S5_LANG_ZH, "已绑定: "),
+    TRANSLATION("CORE.key.cancel",          S5_LANG_EN, "Key binding cancelled"),
+    TRANSLATION("CORE.key.cancel",          S5_LANG_ZH, "已取消按键绑定"),
+    TRANSLATION("CORE.key.cap_pre",         S5_LANG_EN, "Key: "),
+    TRANSLATION("CORE.key.cap_pre",         S5_LANG_ZH, "捕获: "),
+    TRANSLATION("CORE.key.chord",           S5_LANG_EN, "Chord"),
+    TRANSLATION("CORE.key.chord",           S5_LANG_ZH, "组合"),
+    TRANSLATION("CORE.key.conflict_b",      S5_LANG_EN, "[!]"),
+    TRANSLATION("CORE.key.conflict_b",      S5_LANG_ZH, "[冲突]"),
+    TRANSLATION("CORE.key.conflict_p",      S5_LANG_EN, "(Conflict)"),
+    TRANSLATION("CORE.key.conflict_p",      S5_LANG_ZH, "(冲突)"),
+    TRANSLATION("CORE.key.generic",         S5_LANG_EN, "Key"),
+    TRANSLATION("CORE.key.generic",         S5_LANG_ZH, "按键"),
+    TRANSLATION("CORE.key.learn_msg",       S5_LANG_EN, "Press key to bind\n(Hold modifier for chord)\nHalf-shutter to cancel"),
+    TRANSLATION("CORE.key.learn_msg",       S5_LANG_ZH, "请按下要绑定的按键\n(支持按住修饰键组合)\n半按快门取消"),
+    TRANSLATION("CORE.key.no_act",          S5_LANG_EN, "No Bindable Actions"),
+    TRANSLATION("CORE.key.no_act",          S5_LANG_ZH, "暂无可绑定动作"),
+    TRANSLATION("CORE.key.press_set",       S5_LANG_EN, "Press SET"),
+    TRANSLATION("CORE.key.press_set",       S5_LANG_ZH, "按SET捕获"),
+    TRANSLATION("CORE.key.spy_exit",        S5_LANG_EN, "Key spy exited"),
+    TRANSLATION("CORE.key.spy_exit",        S5_LANG_ZH, "已退出按键监听"),
+    TRANSLATION("CORE.key.spy_msg",         S5_LANG_EN, "Key spy active\nPress any button to inspect\nHalf-shutter to cancel"),
+    TRANSLATION("CORE.key.spy_msg",         S5_LANG_ZH, "按键监听模式已开启\n请按任意物理键查看定义\n半按快门取消"),
+    TRANSLATION("CORE.key.spy_title",       S5_LANG_EN, "Key Diagnostics"),
+    TRANSLATION("CORE.key.spy_title",       S5_LANG_ZH, "按键诊断监听"),
+    TRANSLATION("CORE.key.unbound",         S5_LANG_EN, "Unbound"),
+    TRANSLATION("CORE.key.unbound",         S5_LANG_ZH, "未绑定"),
+    TRANSLATION("CORE.keymap",              S5_LANG_EN, "Keymap"),
+    TRANSLATION("CORE.keymap",              S5_LANG_ZH, "按键映射"),
+    TRANSLATION("CORE.lang_auto",           S5_LANG_EN, "Auto (System)"),
+    TRANSLATION("CORE.lang_auto",           S5_LANG_ZH, "跟随系统"),
+    TRANSLATION("CORE.list.save_fail",      S5_LANG_EN, "LIST save failed: No SD"),
+    TRANSLATION("CORE.list.save_fail",      S5_LANG_ZH, "清单保存失败：无 SD 卡"),
+    TRANSLATION("CORE.list.saved",          S5_LANG_EN, "LIST saved (reboot)"),
+    TRANSLATION("CORE.list.saved",          S5_LANG_ZH, "清单已保存，重启后生效"),
     TRANSLATION("CORE.net.need_base",       S5_LANG_EN, "Needs NET base FW (no s5netd)"),
+    TRANSLATION("CORE.net.need_base",       S5_LANG_ZH, "需要NET底座固件(未检测到s5netd)"),
+    TRANSLATION("CORE.notice",              S5_LANG_EN, "Notice"),
+    TRANSLATION("CORE.notice",              S5_LANG_ZH, "提示"),
+    TRANSLATION("CORE.off",                 S5_LANG_EN, "OFF"),
+    TRANSLATION("CORE.off",                 S5_LANG_ZH, "关闭"),
+    TRANSLATION("CORE.ok",                  S5_LANG_EN, "OK"),
+    TRANSLATION("CORE.ok",                  S5_LANG_ZH, "确定"),
+    TRANSLATION("CORE.on",                  S5_LANG_EN, "ON"),
+    TRANSLATION("CORE.on",                  S5_LANG_ZH, "开启"),
+    TRANSLATION("CORE.plg.base",            S5_LANG_EN, " B\nBase: "),
+    TRANSLATION("CORE.plg.base",            S5_LANG_ZH, " B\n基址: "),
+    TRANSLATION("CORE.plg.bss",             S5_LANG_EN, " B  BSS: "),
+    TRANSLATION("CORE.plg.bss",             S5_LANG_ZH, " B  数据: "),
+    TRANSLATION("CORE.plg.dis_pre",         S5_LANG_EN, "Disabled "),
+    TRANSLATION("CORE.plg.dis_pre",         S5_LANG_ZH, "已关闭 "),
+    TRANSLATION("CORE.plg.dis_suf",         S5_LANG_EN, " (reboot)"),
+    TRANSLATION("CORE.plg.dis_suf",         S5_LANG_ZH, "，重启生效"),
+    TRANSLATION("CORE.plg.disabled",        S5_LANG_EN, "Disabled"),
+    TRANSLATION("CORE.plg.disabled",        S5_LANG_ZH, "已关闭"),
+    TRANSLATION("CORE.plg.en_pre",          S5_LANG_EN, "Enabled #"),
+    TRANSLATION("CORE.plg.en_pre",          S5_LANG_ZH, "已启用 #"),
+    TRANSLATION("CORE.plg.en_suf",          S5_LANG_EN, " (reboot)"),
+    TRANSLATION("CORE.plg.en_suf",          S5_LANG_ZH, "，重启后生效"),
+    TRANSLATION("CORE.plg.err_code",        S5_LANG_EN, "\nCode: "),
+    TRANSLATION("CORE.plg.err_code",        S5_LANG_ZH, "\n错误码: "),
+    TRANSLATION("CORE.plg.err_crc",         S5_LANG_EN, "Err:CRC"),
+    TRANSLATION("CORE.plg.err_crc",         S5_LANG_ZH, "失败:CRC错"),
+    TRANSLATION("CORE.plg.err_hdr",         S5_LANG_EN, "Err:Format"),
+    TRANSLATION("CORE.plg.err_hdr",         S5_LANG_ZH, "失败:格式错"),
+    TRANSLATION("CORE.plg.err_init",        S5_LANG_EN, "Err:Init"),
+    TRANSLATION("CORE.plg.err_init",        S5_LANG_ZH, "失败:初始化"),
+    TRANSLATION("CORE.plg.err_oom",         S5_LANG_EN, "Err:OOM"),
+    TRANSLATION("CORE.plg.err_oom",         S5_LANG_ZH, "失败:内存满"),
+    TRANSLATION("CORE.plg.err_open",        S5_LANG_EN, "Err:Missing"),
+    TRANSLATION("CORE.plg.err_open",        S5_LANG_ZH, "失败:未找到"),
+    TRANSLATION("CORE.plg.err_rc",          S5_LANG_EN, "  RC: "),
+    TRANSLATION("CORE.plg.err_rc",          S5_LANG_ZH, "  返回: "),
+    TRANSLATION("CORE.plg.err_reloc",       S5_LANG_EN, "Err:Reloc"),
+    TRANSLATION("CORE.plg.err_reloc",       S5_LANG_ZH, "失败:重定位"),
+    TRANSLATION("CORE.plg.err_unk",         S5_LANG_EN, "Err:Unknown"),
+    TRANSLATION("CORE.plg.err_unk",         S5_LANG_ZH, "失败:未知"),
+    TRANSLATION("CORE.plg.found_pre",       S5_LANG_EN, "Found "),
+    TRANSLATION("CORE.plg.found_pre",       S5_LANG_ZH, "新发现 "),
+    TRANSLATION("CORE.plg.found_suf",       S5_LANG_EN, " new plugin(s)"),
+    TRANSLATION("CORE.plg.found_suf",       S5_LANG_ZH, " 个插件"),
+    TRANSLATION("CORE.plg.hint_active",     S5_LANG_EN, "\nSET: Toggle · Dial: Reorder (Reboot)"),
+    TRANSLATION("CORE.plg.hint_active",     S5_LANG_ZH, "\nSET开关 · 拨轮调序(重启生效)"),
+    TRANSLATION("CORE.plg.hint_dis",        S5_LANG_EN, "Disabled\nConfig kept in KV store\nPress SET to enable (reboot)"),
+    TRANSLATION("CORE.plg.hint_dis",        S5_LANG_ZH, "已关闭\n配置已保留在 KV 中\nSET一键启用(重启生效)"),
+    TRANSLATION("CORE.plg.hint_err",        S5_LANG_EN, "\nSET: Toggle (Reboot to apply)"),
+    TRANSLATION("CORE.plg.hint_err",        S5_LANG_ZH, "\nSET开关 · 修改后重启生效"),
+    TRANSLATION("CORE.plg.hint_pend",       S5_LANG_EN, "Pending Reboot\nQueued in LIST.TXT · Dial to reorder\nLoads on next reboot"),
+    TRANSLATION("CORE.plg.hint_pend",       S5_LANG_ZH, "待重启启用\n已排入启动清单 · 拨轮可调序\n重启相机后正式加载"),
+    TRANSLATION("CORE.plg.max24",           S5_LANG_EN, "Max 24 plugins reached"),
+    TRANSLATION("CORE.plg.max24",           S5_LANG_ZH, "已达 24 插件上限"),
+    TRANSLATION("CORE.plg.mods_empty",      S5_LANG_EN, "MODS empty"),
+    TRANSLATION("CORE.plg.mods_empty",      S5_LANG_ZH, "MODS 无插件"),
+    TRANSLATION("CORE.plg.no_s5p",          S5_LANG_EN, "No .s5p found"),
+    TRANSLATION("CORE.plg.no_s5p",          S5_LANG_ZH, "未发现 .s5p"),
+    TRANSLATION("CORE.plg.none",            S5_LANG_EN, "No Plugins Found"),
+    TRANSLATION("CORE.plg.none",            S5_LANG_ZH, "当前无可用插件"),
+    TRANSLATION("CORE.plg.off_code",        S5_LANG_EN, "Off on Reboot\nCode: "),
+    TRANSLATION("CORE.plg.off_code",        S5_LANG_ZH, "待重启关闭\n代码: "),
+    TRANSLATION("CORE.plg.off_reboot",      S5_LANG_EN, "Off on Reboot"),
+    TRANSLATION("CORE.plg.off_reboot",      S5_LANG_ZH, "待重启关闭"),
+    TRANSLATION("CORE.plg.ok",              S5_LANG_EN, "Active"),
+    TRANSLATION("CORE.plg.ok",              S5_LANG_ZH, "已启用"),
+    TRANSLATION("CORE.plg.ok_code",         S5_LANG_EN, "Active\nCode: "),
+    TRANSLATION("CORE.plg.ok_code",         S5_LANG_ZH, "已启用\n代码: "),
+    TRANSLATION("CORE.plg.on_reboot",       S5_LANG_EN, "On on Reboot"),
+    TRANSLATION("CORE.plg.on_reboot",       S5_LANG_ZH, "待重启启用"),
+    TRANSLATION("CORE.plg.only_en_move",    S5_LANG_EN, "Enable plugin to reorder"),
+    TRANSLATION("CORE.plg.only_en_move",    S5_LANG_ZH, "仅已启用插件可调序"),
+    TRANSLATION("CORE.plg.order",           S5_LANG_EN, "Order: #"),
+    TRANSLATION("CORE.plg.order",           S5_LANG_ZH, "序号: #"),
+    TRANSLATION("CORE.plg.quiescing",       S5_LANG_EN, "Quiescing"),
+    TRANSLATION("CORE.plg.quiescing",       S5_LANG_ZH, "正在静默"),
+    TRANSLATION("CORE.plg.reboot_tag",      S5_LANG_EN, " (reboot)"),
+    TRANSLATION("CORE.plg.reboot_tag",      S5_LANG_ZH, " (重启生效)"),
+    TRANSLATION("CORE.plg.state",           S5_LANG_EN, "  State: "),
+    TRANSLATION("CORE.plg.state",           S5_LANG_ZH, "  状态: "),
+    TRANSLATION("CORE.plg.unloaded",        S5_LANG_EN, "Unloaded"),
+    TRANSLATION("CORE.plg.unloaded",        S5_LANG_ZH, "已卸载"),
+    TRANSLATION("CORE.plg_mgr",             S5_LANG_EN, "Plugins"),
+    TRANSLATION("CORE.plg_mgr",             S5_LANG_ZH, "插件管理"),
+    TRANSLATION("CORE.reset_btn",           S5_LANG_EN, "Reset"),
+    TRANSLATION("CORE.reset_btn",           S5_LANG_ZH, "确认"),
+    TRANSLATION("CORE.reset_def",           S5_LANG_EN, "Reset Defaults"),
+    TRANSLATION("CORE.reset_def",           S5_LANG_ZH, "恢复默认设置"),
+    TRANSLATION("CORE.reset_done",          S5_LANG_EN, "Defaults restored"),
+    TRANSLATION("CORE.reset_done",          S5_LANG_ZH, "已恢复默认"),
+    TRANSLATION("CORE.reset_msg",           S5_LANG_EN, "Reset all plugin settings\nto default values?"),
+    TRANSLATION("CORE.reset_msg",           S5_LANG_ZH, "确定将所有插件的设置\n恢复为默认值吗？"),
+    TRANSLATION("CORE.root_tab",            S5_LANG_EN, "Plugins"),
+    TRANSLATION("CORE.root_tab",            S5_LANG_ZH, "插件功能"),
+    TRANSLATION("CORE.run",                 S5_LANG_EN, "Run"),
+    TRANSLATION("CORE.run",                 S5_LANG_ZH, "执行"),
+    TRANSLATION("CORE.save_cfg",            S5_LANG_EN, "Save Config"),
+    TRANSLATION("CORE.save_cfg",            S5_LANG_ZH, "保存当前配置"),
+    TRANSLATION("CORE.settings",            S5_LANG_EN, "Settings"),
+    TRANSLATION("CORE.settings",            S5_LANG_ZH, "全局设置"),
+    TRANSLATION("CORE.ui_lang",             S5_LANG_EN, "UI Language"),
+    TRANSLATION("CORE.ui_lang",             S5_LANG_ZH, "界面语言"),
+    TRANSLATION("CORE.unknown",             S5_LANG_EN, "Unknown"),
+    TRANSLATION("CORE.unknown",             S5_LANG_ZH, "未知"),
 };
 
 /* ========================= INTERNATIONALIZATION REGISTRY ========================= */
@@ -446,31 +444,16 @@ static const S5TrEntry k_core_tr[] = {
 #define VA_FDL_ENGINE_PTR       0x0B14BF44u
 #define VA_FDL_BANK_ID          0x0B14BF50u
 
-static uint32_t ui_tr_hash_str(const char *s, uint32_t *out_len) {
-    uint32_t h = 2166136261u;
-    uint32_t n = 0u;
-    while (s[n]) {
-        h ^= (uint8_t)s[n];
-        h *= 16777619u;
-        n++;
-    }
-    if (out_len) *out_len = n;
-    return h;
+static inline uint32_t ui_tr_ch0_bit(uint8_t c0) {
+    return (c0 < 128u) ? (uint32_t)c0 : 0u;
 }
 
-static int ui_tr_streq(const char *a, const char *b) {
-    if (a == b) return 1;
-    if (!a || !b) return 0;
-    while (*a && *a == *b) { a++; b++; }
-    return (*a == *b) ? 1 : 0;
-}
-
-static void ui_tr_bloom_add_buf(uint32_t *bloom, const char *key) {
-    uint32_t h = ui_tr_hash_str(key, 0);
-    uint32_t b1 = h & 4095u;
-    uint32_t b2 = (h >> 12) & 4095u;
-    bloom[b1 >> 5] |= (1u << (b1 & 31u));
-    bloom[b2 >> 5] |= (1u << (b2 & 31u));
+static int ui_tr_strcmp(const char *a, const char *b) {
+    if (a == b) return 0;
+    const uint8_t *ua = (const uint8_t *)a;
+    const uint8_t *ub = (const uint8_t *)b;
+    while (*ua && *ua == *ub) { ua++; ub++; }
+    return (int)*ua - (int)*ub;
 }
 
 static int8_t ui_resolve_owner(uintptr_t ret_pc, const void *ptr);
@@ -478,24 +461,32 @@ static int8_t ui_resolve_owner(uintptr_t ret_pc, const void *ptr);
 static int ui_register_translations_owned(const S5TrEntry *entries, uint32_t count, int8_t owner) {
     if (!entries || count == 0u || count > S5_TR_MAX_PER_TABLE)
         return S5_ERR_INVAL;
-    for (uint32_t i = 0u; i < count; ++i) {
-        if (!entries[i].key || !entries[i].key[0] || !entries[i].text || !entries[i].text[0])
-            return S5_ERR_INVAL;
-    }
 
-    /* Compute longest common key prefix (up to S5_TR_PREFIX_MAX) for fast table skipping */
+    /* Single pass: validate entries, compute longest common prefix (<=8 B), detect sort order, and build first-byte mask */
     char pfx[S5_TR_PREFIX_MAX];
     uint8_t plen = 0u;
-    const char *k0 = entries[0].key;
-    while (plen < S5_TR_PREFIX_MAX && k0[plen]) {
-        pfx[plen] = k0[plen];
-        plen++;
-    }
-    for (uint32_t i = 1u; i < count && plen > 0u; ++i) {
+    uint8_t sorted = 1u;
+    uint32_t mask[4] = { 0u, 0u, 0u, 0u };
+
+    for (uint32_t i = 0u; i < count; ++i) {
         const char *ki = entries[i].key;
-        uint8_t j = 0u;
-        while (j < plen && ki[j] && ki[j] == pfx[j]) j++;
-        plen = j;
+        const char *ti = entries[i].text;
+        if (!ki || !ki[0] || !ti || !ti[0])
+            return S5_ERR_INVAL;
+        uint32_t b = ui_tr_ch0_bit((uint8_t)ki[0]);
+        mask[b >> 5] |= (1u << (b & 31u));
+        if (i == 0u) {
+            while (plen < S5_TR_PREFIX_MAX && ki[plen]) {
+                pfx[plen] = ki[plen];
+                plen++;
+            }
+        } else {
+            if (sorted && ui_tr_strcmp(entries[i - 1u].key, ki) > 0)
+                sorted = 0u;
+            uint8_t j = 0u;
+            while (j < plen && ki[j] && ki[j] == pfx[j]) j++;
+            plen = j;
+        }
     }
 
     s5_mutex_lock(&s_ui_tbl_lock);
@@ -515,22 +506,19 @@ static int ui_register_translations_owned(const S5TrEntry *entries, uint32_t cou
         return S5_ERR_BUSY;
     }
 
-    /* Precompute updated Bloom filter into writer-only staging buffer BEFORE opening seqlock */
-    for (uint32_t i = 0u; i < S5_TR_BLOOM_WORDS; ++i)
-        s_tr_bloom_stage[i] = s_tr_bloom[i];
-    for (uint32_t i = 0u; i < count; ++i)
-        ui_tr_bloom_add_buf(s_tr_bloom_stage, entries[i].key);
-
     (void)s5_atomic_fetch_add_u32(&s_tr_seq, 1u);
     s5_dmb_sy();
     s_tr_tables[slot].owner_slot = owner;
     s_tr_tables[slot].prefix_len = plen;
+    s_tr_tables[slot].sorted     = sorted;
     for (uint8_t j = 0u; j < S5_TR_PREFIX_MAX; ++j)
         s_tr_tables[slot].prefix[j] = (j < plen) ? pfx[j] : '\0';
     s_tr_tables[slot].entries = entries;
     s_tr_tables[slot].count   = count;
-    for (uint32_t i = 0u; i < S5_TR_BLOOM_WORDS; ++i)
-        s_tr_bloom[i] = s_tr_bloom_stage[i];
+    for (uint32_t w = 0u; w < 4u; ++w)
+        s_tr_ch0_mask[w] |= mask[w];
+    if ((uint32_t)slot + 1u > s_tr_hi)
+        s_tr_hi = (uint32_t)slot + 1u;
     s5_dmb_sy();
     s_tr_tables[slot].used = 1u;
     s5_dmb_sy();
@@ -548,10 +536,11 @@ const char *s5_ui_tr_lang(const char *key, uint8_t lang) {
     if (!key || !key[0])
         return key ? key : "";
 
-    uint32_t klen = 0u;
-    uint32_t h = ui_tr_hash_str(key, &klen);
-    uint32_t b1 = h & 4095u;
-    uint32_t b2 = (h >> 12) & 4095u;
+    /* 3-instruction fast reject for plain non-key strings (digits, CJK, "Luminol", "English", etc.):
+     * zero atomics, zero barriers, zero loops! */
+    uint32_t bit = ui_tr_ch0_bit((uint8_t)key[0]);
+    if ((s_tr_ch0_mask[bit >> 5] & (1u << (bit & 31u))) == 0u)
+        return key;
 
     /* Track active translation reader so hot-unload / failed hot-load never zeros plugin .rodata mid-scan */
     (void)s5_atomic_fetch_add_u32(&s_ui_tr_depth, 1u);
@@ -568,59 +557,68 @@ const char *s5_ui_tr_lang(const char *key, uint8_t lang) {
         }
         s5_dmb_sy();
 
-        uint32_t bw1 = s_tr_bloom[b1 >> 5];
-        uint32_t bw2 = s_tr_bloom[b2 >> 5];
-        if (((bw1 & (1u << (b1 & 31u))) == 0u) ||
-            ((bw2 & (1u << (b2 & 31u))) == 0u)) {
-            s5_dmb_sy();
-            if (s_tr_seq == seq1) {
-                result = key;
-                break;
-            }
-#ifndef S5_HOST_TEST
-            __asm__ volatile("yield" ::: "memory");
-#endif
-            continue;
-        }
+        uint32_t hi = s_tr_hi;
+        if (hi > S5_TR_MAX_TABLES) hi = S5_TR_MAX_TABLES;
 
         const char *exact = 0;
         const char *en_fb = 0;
         int torn = 0;
-        for (int32_t ti = (int32_t)S5_TR_MAX_TABLES - 1; ti >= 0 && !exact; --ti) {
+        for (int32_t ti = (int32_t)hi - 1; ti >= 0 && !exact; --ti) {
             const volatile S5TrTableSlot *vs = &s_tr_tables[ti];
-            uint8_t used = vs->used;
-            if (!used) continue;
+            if (!vs->used) continue;
+            uint8_t plen = vs->prefix_len;
+            if (plen > S5_TR_PREFIX_MAX) { torn = 1; break; }
+            if (plen > 0u && vs->prefix[0] != key[0]) continue;
+
             const S5TrEntry *ents = vs->entries;
             uint32_t cnt          = vs->count;
-            uint8_t  plen         = vs->prefix_len;
+            uint8_t  sorted       = vs->sorted;
             char     pfx[S5_TR_PREFIX_MAX];
-            if (plen > S5_TR_PREFIX_MAX) { torn = 1; break; }
             for (uint8_t j = 0u; j < plen; ++j)
                 pfx[j] = vs->prefix[j];
             s5_dmb_sy();
             if (s_tr_seq != seq1) { torn = 1; break; }
             if (!ents || cnt == 0u || cnt > S5_TR_MAX_PER_TABLE)
                 continue;
-            if (plen > 0u) {
-                if (klen < (uint32_t)plen) continue;
-                int pmatch = 1;
-                for (uint8_t j = 0u; j < plen; ++j) {
-                    if (key[j] != pfx[j]) { pmatch = 0; break; }
-                }
-                if (!pmatch) continue;
-            }
 
-            char kch = key[plen];
-            for (uint32_t i = 0u; i < cnt; ++i) {
-                const S5TrEntry *e = &ents[i];
-                if (e->key != key && (e->key[plen] != kch || !ui_tr_streq(e->key, key)))
-                    continue;
-                if (e->lang == lang && e->text && e->text[0]) {
-                    exact = e->text;
-                    break;
+            int pmatch = 1;
+            for (uint8_t j = 0u; j < plen; ++j) {
+                if (key[j] != pfx[j]) { pmatch = 0; break; }
+            }
+            if (!pmatch) continue;
+
+            const char *ktail = key + plen;
+            if (sorted) {
+                uint32_t lo = 0u, hi_i = cnt;
+                while (lo < hi_i) {
+                    uint32_t mid = lo + ((hi_i - lo) >> 1);
+                    if (ui_tr_strcmp(ents[mid].key + plen, ktail) < 0)
+                        lo = mid + 1u;
+                    else
+                        hi_i = mid;
                 }
-                if (e->lang == S5_LANG_EN && !en_fb && e->text && e->text[0])
-                    en_fb = e->text;
+                for (uint32_t i = lo; i < cnt && ui_tr_strcmp(ents[i].key + plen, ktail) == 0; ++i) {
+                    const S5TrEntry *e = &ents[i];
+                    if (e->lang == lang && e->text && e->text[0]) {
+                        exact = e->text;
+                        break;
+                    }
+                    if (e->lang == S5_LANG_EN && !en_fb && e->text && e->text[0])
+                        en_fb = e->text;
+                }
+            } else {
+                char kch = ktail[0];
+                for (uint32_t i = 0u; i < cnt; ++i) {
+                    const S5TrEntry *e = &ents[i];
+                    if (e->key != key && (e->key[plen] != kch || ui_tr_strcmp(e->key + plen, ktail) != 0))
+                        continue;
+                    if (e->lang == lang && e->text && e->text[0]) {
+                        exact = e->text;
+                        break;
+                    }
+                    if (e->lang == S5_LANG_EN && !en_fb && e->text && e->text[0])
+                        en_fb = e->text;
+                }
             }
         }
         if (torn) {
@@ -675,24 +673,14 @@ const char *s5_ui_tr(const char *key) {
 
 static void ui_commit_now(int force);
 
-static void ui_sync_lang_change(int allow_commit) {
-    uint8_t cur = s5_ui_get_lang();
-    if (cur == s_last_eff_lang)
-        return;
-    s_last_eff_lang = cur;
+int s5_ui_set_lang_mode(uint8_t mode) {
+    if (mode >= S5_LANG_MODE_COUNT)
+        return S5_ERR_INVAL;
+    if (s_lang_mode == mode)
+        return S5_OK;
+    s_lang_mode = mode;
     s5_dmb_sy();
-    if (s_sys_l2_keymap >= 0) {
-#ifdef S5_HOST_TEST
-        if (!s5_ui_is_cb_active())
-            s5_ui_refresh_system_pages();
-        else
-            s_sys_refresh_pending = 1u;
-#else
-        s_sys_refresh_pending = 1u;
-        s5_dmb_sy();
-#endif
-    }
-    if (allow_commit && (g_ui_state.visible || g_ui_state.dialog_open || s5_ui_has_active_huds())) {
+    if (g_ui_state.visible || g_ui_state.dialog_open || s5_ui_has_active_huds()) {
 #ifdef S5_HOST_TEST
         ui_commit_now(1);
 #else
@@ -702,14 +690,6 @@ static void ui_sync_lang_change(int allow_commit) {
         s5_dmb_sy();
 #endif
     }
-}
-
-int s5_ui_set_lang_mode(uint8_t mode) {
-    if (mode >= S5_LANG_MODE_COUNT)
-        return S5_ERR_INVAL;
-    s_lang_mode = mode;
-    s5_dmb_sy();
-    ui_sync_lang_change(1);
     return S5_OK;
 }
 
@@ -1358,15 +1338,22 @@ void s5_ui_rollback_owner(int32_t owner_slot) {
             }
         }
         if (removed_tr) {
-            /* Rebuild Bloom filter into writer-only staging buffer BEFORE opening seqlock */
-            for (uint32_t i = 0u; i < S5_TR_BLOOM_WORDS; ++i)
-                s_tr_bloom_stage[i] = 0u;
+            /* Precompute remaining first-byte mask & high-water slot BEFORE opening seqlock */
+            uint32_t mask[4] = { 0u, 0u, 0u, 0u };
+            uint32_t new_hi  = 0u;
             for (uint32_t t = 0u; t < S5_TR_MAX_TABLES; ++t) {
                 if (!s_tr_tables[t].used || s_tr_tables[t].owner_slot == (int8_t)owner_slot)
                     continue;
-                if (!s_tr_tables[t].entries) continue;
-                for (uint32_t i = 0u; i < s_tr_tables[t].count; ++i)
-                    ui_tr_bloom_add_buf(s_tr_bloom_stage, s_tr_tables[t].entries[i].key);
+                new_hi = t + 1u;
+                if (s_tr_tables[t].prefix_len > 0u) {
+                    uint32_t b = ui_tr_ch0_bit((uint8_t)s_tr_tables[t].prefix[0]);
+                    mask[b >> 5] |= (1u << (b & 31u));
+                } else if (s_tr_tables[t].entries) {
+                    for (uint32_t i = 0u; i < s_tr_tables[t].count; ++i) {
+                        uint32_t b = ui_tr_ch0_bit((uint8_t)s_tr_tables[t].entries[i].key[0]);
+                        mask[b >> 5] |= (1u << (b & 31u));
+                    }
+                }
             }
             (void)s5_atomic_fetch_add_u32(&s_tr_seq, 1u);
             s5_dmb_sy();
@@ -1375,12 +1362,14 @@ void s5_ui_rollback_owner(int32_t owner_slot) {
                     s_tr_tables[t].used       = 0u;
                     s_tr_tables[t].owner_slot = -1;
                     s_tr_tables[t].prefix_len = 0u;
+                    s_tr_tables[t].sorted     = 0u;
                     s_tr_tables[t].entries    = 0;
                     s_tr_tables[t].count      = 0u;
                 }
             }
-            for (uint32_t i = 0u; i < S5_TR_BLOOM_WORDS; ++i)
-                s_tr_bloom[i] = s_tr_bloom_stage[i];
+            for (uint32_t w = 0u; w < 4u; ++w)
+                s_tr_ch0_mask[w] = mask[w];
+            s_tr_hi = new_hi;
             s5_dmb_sy();
             (void)s5_atomic_fetch_add_u32(&s_tr_seq, 1u);
         }
@@ -1749,8 +1738,6 @@ void s5_ui_open(S5UiHandle page) {
         s_focus_zone = S5_UI_FOCUS_L1;
     }
 
-    /* Sync active language BEFORE visible=1 and BEFORE s5_ui_ensure_cjk_font() so no premature commit races SC font load */
-    ui_sync_lang_change(0);
     g_ui_state.open_count++;
     g_ui_state.visible = 1u;
     g_ui_diag.captured = 0u;
@@ -2282,13 +2269,22 @@ int s5_ui_handle_key(uint32_t key) {
 
 void s5_ui_on_poll_tick(uint32_t elapsed_ms) {
     ui_sync_clock_ms((elapsed_ms == 0u) ? S5_UI_POLL_TICK_MS : elapsed_ms);
-    ui_sync_lang_change(1);
 
     /* 0. Drive cross-CPU network ring (returns immediately when disabled -> 0 overhead) */
     (void)s5_net_poll();
 
     int need_redraw = 0;
     int force_redraw = 0;
+
+    uint8_t cur_lang = s5_ui_get_lang();
+    if (cur_lang != s_last_poll_lang) {
+        uint8_t prev_lang = s_last_poll_lang;
+        s_last_poll_lang = cur_lang;
+        if (prev_lang != 0xFFu && (g_ui_state.visible || g_ui_state.dialog_open || s5_ui_has_active_huds())) {
+            need_redraw = 1;
+            force_redraw = 1;
+        }
+    }
 
     /* 1. Toast expiration check (wrap-safe signed delta; forces immediate repaint!) */
     if (s_toast_msg[0] && s_toast_expire_ms != 0u &&
@@ -3363,20 +3359,11 @@ void s5_ui_refresh_system_pages(void) {
             };
             (void)ui_register_item_owned(s_sys_l2_keymap, &no_act, -1);
         } else {
-            uint8_t cur_lang = s5_ui_get_lang();
-            uint8_t abank = (uint8_t)(s_act_label_bank ^ 1u);
-            s_act_label_bank = abank;
             for (uint32_t i = 0u; i < act_cnt && i < S5_KEY_MAX_ACTIONS; ++i) {
                 S5KeyHandle ah = s5_key_action_get_handle_at(i);
                 if (ah < 0 || (uint32_t)ah >= S5_KEY_MAX_ACTIONS) continue;
-                /* Copy resolved label into inactive bank so concurrent readers never observe torn bytes */
-                (void)s5_atomic_fetch_add_u32(&s_ui_tr_depth, 1u);
-                s5_dmb_sy();
-                ui_strcpy_lim(s_act_labels[abank][ah],
-                              s5_ui_tr_lang(s5_key_action_get_label(ah), cur_lang),
-                              sizeof(s_act_labels[abank][ah]));
-                s5_dmb_sy();
-                (void)s5_atomic_fetch_add_u32(&s_ui_tr_depth, 0xFFFFFFFFu);
+                /* Store stable translation key directly; EGL resolves live per frame_lang (0 refresh on lang switch!) */
+                ui_strcpy_lim(s_act_labels[ah], s5_key_action_get_label(ah), sizeof(s_act_labels[ah]));
                 S5UiItemSpec act_row;
                 uint8_t *ap = (uint8_t *)&act_row;
                 for (uint32_t k = 0u; k < sizeof(act_row); ++k) ap[k] = 0u;
@@ -3384,7 +3371,7 @@ void s5_ui_refresh_system_pages(void) {
                 act_row.item_id       = (uint16_t)(0xF201u + i);
                 act_row.kind          = S5_UI_INT;
                 act_row.flags         = S5_UI_FLAG_HIGHLIGHT_ON;
-                act_row.label         = s_act_labels[abank][ah];
+                act_row.label         = s_act_labels[ah];
                 act_row.int_min       = 0;
                 act_row.int_max       = (int16_t)(K_BIND_PRESET_CNT - 1u);
                 act_row.int_step      = 1;
@@ -3500,9 +3487,6 @@ void s5_ui_finalize_boot(void) {
     }
 
     (void)s5_ui_cfg_load();
-    s_last_eff_lang = s5_ui_get_lang();
-    if (s_sys_l2_keymap >= 0)
-        s5_ui_refresh_system_pages();
     ui_sync_active_content_page(1);
 }
 
@@ -4034,7 +4018,8 @@ void s5_ui_init(void) {
     p = (uint8_t *)s_nav;            for (uint32_t i = 0u; i < sizeof(s_nav); ++i)           p[i] = 0u;
     p = (uint8_t *)&s_dialog;        for (uint32_t i = 0u; i < sizeof(s_dialog); ++i)        p[i] = 0u;
     p = (uint8_t *)s_tr_tables;      for (uint32_t i = 0u; i < sizeof(s_tr_tables); ++i)     p[i] = 0u;
-    for (uint32_t i = 0u; i < S5_TR_BLOOM_WORDS; ++i) { s_tr_bloom[i] = 0u; s_tr_bloom_stage[i] = 0u; }
+    for (uint32_t w = 0u; w < 4u; ++w) s_tr_ch0_mask[w] = 0u;
+    s_tr_hi  = 0u;
     s_tr_seq = 0u;
 
     s_loading_owner = -1;
@@ -4086,8 +4071,7 @@ void s5_ui_init(void) {
     s_l2_sel = 0u;
     s_l2_scroll = 0u;
     s_lang_mode = S5_LANG_MODE_AUTO;
-    s_last_eff_lang = 0xFFu;
-    s_act_label_bank = 0u;
+    s_last_poll_lang = 0xFFu;
     (void)ui_register_translations_owned(k_core_tr, S5_TR_COUNT(k_core_tr), -1);
 
     /* Slot 0: default legacy L1 tab (auto-hidden on L1 rail if unused!) */
