@@ -970,6 +970,9 @@ void s5_ui_ensure_cjk_font(void) {
             if (ok) {
                 ui_fdl_reset_reopen_backoff();
                 s5_ui_diag_event("FDLO", live_eng, opened_ctx, live_bank);
+                /* Trigger an immediate repaint if UI/dialog/HUD is open (e.g. Force-ZH after EN switch) */
+                g_ui_state.dirty = 1u;
+                s5_dmb_sy();
             } else if (live_eng != 0u && live_bank != S5_FDL_BANK_SC) {
                 if (newly_alloc) {
                     /* Initial Step 2 open failed after allocating 1 MiB font buffer: free it immediately! */
@@ -1045,12 +1048,11 @@ static int32_t ui_char_width_px(uint32_t style, uint32_t cp) {
     return (sz * 18 + 16) >> 5;
 }
 
-static int32_t ui_measure_text_span(uint8_t style, const char *s, const char *end) {
+static int32_t ui_measure_text(uint8_t style, const char *s) {
     if (!s) return 0;
     const uint8_t *p = (const uint8_t *)s;
-    const uint8_t *e = (const uint8_t *)end;
     int32_t cx = 0;
-    while (*p && (!e || p < e)) {
+    while (*p) {
         uint32_t cp = ui_next_utf8(&p);
         cx += ui_char_width_px((uint32_t)style, cp);
     }
@@ -1058,7 +1060,7 @@ static int32_t ui_measure_text_span(uint8_t style, const char *s, const char *en
 }
 
 int32_t s5_ui_gfx_measure_text(uint8_t style, const char *s) {
-    return ui_measure_text_span(style, s, 0);
+    return ui_measure_text(style, s5_ui_tr(s));
 }
 
 static void ui_draw_fdl_str(int32_t surf_h, uint32_t color_id, uint32_t style,
@@ -1242,24 +1244,20 @@ static void ui_draw_fdl_str(int32_t surf_h, uint32_t color_id, uint32_t style,
     s5_fw_vg_set_paint(g_ui_state.paint_stroke, VG_STROKE_PATH);
 }
 
-static void ui_draw_text_col(int32_t surf_h, uint32_t color_id, uint32_t style,
-                             int32_t x, int32_t y_top, const char *s) {
-    ui_draw_fdl_str(surf_h, color_id, style, x, y_top, s);
-}
-
-/* Overflow-safe UTF-8 text drawer: guarantees text stays inside [x, x + max_w].
+/* Overflow-safe UTF-8 text drawer (already-resolved UTF-8 string): guarantees text stays inside [x, x + max_w].
  * Automatically truncates at a valid UTF-8 codepoint boundary with "..." in a single FDL draw! */
 static void ui_draw_text_fit(int32_t surf_h, uint32_t color_id, uint32_t style,
                              int32_t x, int32_t y_top, int32_t max_w, int align_right, const char *s) {
     if (!s || !s[0] || max_w <= 0) return;
-    int32_t full_w = ui_measure_text_span((uint8_t)style, s, 0);
+
+    int32_t full_w = ui_measure_text((uint8_t)style, s);
     if (full_w <= max_w) {
         int32_t draw_x = align_right ? (x + max_w - full_w) : x;
         ui_draw_fdl_str(surf_h, color_id, style, draw_x, y_top, s);
         return;
     }
 
-    int32_t ell_w = ui_measure_text_span((uint8_t)style, "...", 0);
+    int32_t ell_w = ui_measure_text((uint8_t)style, "...");
     if (ell_w > max_w) return;
 
     int32_t budget = max_w - ell_w;
@@ -1314,7 +1312,7 @@ void s5_ui_gfx_fill_rrect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r,
 void s5_ui_gfx_draw_text(int32_t x, int32_t y, uint8_t style, uint8_t color_id, const char *utf8) {
     if (!g_ui_state.gpu_ready)
         return;
-    ui_draw_text_col(s_cur_surf_h, (uint32_t)color_id, (uint32_t)style, x, y, utf8);
+    ui_draw_fdl_str(s_cur_surf_h, (uint32_t)color_id, (uint32_t)style, x, y, s5_ui_tr(utf8));
 }
 
 static void ui_fmt_page_counter(char *dst, uint32_t max_len, uint32_t cur_p, uint32_t tot_p) {
@@ -1382,11 +1380,11 @@ static void ui_render_dialog(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t
     ui_fill_solid_rect(surf_h, dx, dy, dw, hdr_h, C_SURF_RAISED);
     ui_fill_solid_rect(surf_h, dx, dy + hdr_h - 3, dw, 3, C_HIGHLIGHT);
 
-    /* Clean white title horizontally & vertically centered in header */
-    int32_t title_w = s5_ui_gfx_measure_text(0u, dlg->title);
+    /* Clean white title horizontally & vertically centered in header (already resolved by s5_ui_show_dialog) */
+    int32_t title_w = ui_measure_text(0u, dlg->title);
     int32_t title_ty = ui_text_vcenter(dy, hdr_h - 3, 0u);
     if (title_w <= dw - 64) {
-        ui_draw_text_col(surf_h, S5_UI_COL_WHITE, 0u, dx + (dw - title_w) / 2, title_ty, dlg->title);
+        ui_draw_fdl_str(surf_h, S5_UI_COL_WHITE, 0u, dx + (dw - title_w) / 2, title_ty, dlg->title);
     } else {
         ui_draw_text_fit(surf_h, S5_UI_COL_WHITE, 0u, dx + 32, title_ty, dw - 64, 0, dlg->title);
     }
@@ -1433,12 +1431,12 @@ static void ui_render_dialog(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t
             ui_fill_solid_rect(surf_h, bx, by, bw, bh, C_SURF_MUTED);
         }
 
-        int32_t tw = s5_ui_gfx_measure_text(0u, dlg->btn_labels[b]);
+        int32_t tw = ui_measure_text(0u, dlg->btn_labels[b]);
         int32_t btn_pad = 12;
         int32_t btn_ty = ui_text_vcenter(by, bh, 0u);
         if (tw <= bw - 2 * btn_pad) {
-            ui_draw_text_col(surf_h, focused ? S5_UI_COL_DARK : S5_UI_COL_WHITE, 0u,
-                             bx + (bw - tw) / 2, btn_ty, dlg->btn_labels[b]);
+            ui_draw_fdl_str(surf_h, focused ? S5_UI_COL_DARK : S5_UI_COL_WHITE, 0u,
+                            bx + (bw - tw) / 2, btn_ty, dlg->btn_labels[b]);
         } else {
             ui_draw_text_fit(surf_h, focused ? S5_UI_COL_DARK : S5_UI_COL_WHITE, 0u,
                              bx + btn_pad, btn_ty, bw - 2 * btn_pad, 0, dlg->btn_labels[b]);
@@ -1471,11 +1469,11 @@ int s5_ui_render_check_truncated(uint8_t focus_zone, int has_l2, int show_chevro
 
     if (focus_zone == S5_UI_FOCUS_L1) {
         int32_t max_w = (S5_UI_L1_W - S5_UI_LIST_PAD * 2) - S5_UI_ROW_TEXT_PAD - 2;
-        if (label && label[0] && s5_ui_gfx_measure_text(0u, label) > max_w)
+        if (label && label[0] && ui_measure_text(0u, label) > max_w)
             lbl_t = 1;
     } else if (focus_zone == S5_UI_FOCUS_L2) {
         int32_t max_w = (S5_UI_L2_W - S5_UI_LIST_PAD * 2) - S5_UI_ROW_TEXT_PAD - 2;
-        if (label && label[0] && s5_ui_gfx_measure_text(0u, label) > max_w)
+        if (label && label[0] && ui_measure_text(0u, label) > max_w)
             lbl_t = 1;
     } else {
         int32_t sb_x = vp_w - S5_UI_LIST_PAD - S5_UI_SB_W;
@@ -1485,8 +1483,8 @@ int s5_ui_render_check_truncated(uint8_t focus_zone, int has_l2, int show_chevro
         int32_t val_right_pad = show_chevron ? (S5_UI_ROW_TEXT_PAD + 22) : S5_UI_ROW_TEXT_PAD;
         int32_t content_w = rw - S5_UI_ROW_TEXT_PAD - val_right_pad;
         if (content_w < 0) content_w = 0;
-        int32_t lw = (label && label[0]) ? s5_ui_gfx_measure_text(0u, label) : 0;
-        int32_t vw = (value && value[0]) ? s5_ui_gfx_measure_text(0u, value) : 0;
+        int32_t lw = (label && label[0]) ? ui_measure_text(0u, label) : 0;
+        int32_t vw = (value && value[0]) ? ui_measure_text(0u, value) : 0;
         if (vw == 0) {
             if (lw > content_w) lbl_t = 1;
         } else {
@@ -1587,7 +1585,7 @@ static void ui_render_rail_col(int32_t surf_h, int32_t vp_h, int32_t hdr_h, int3
         const uint32_t *dn_col = can_dn ? (is_focused_col ? C_HIGHLIGHT : C_ARROW_LIT) : C_ARROW_DIM;
         char ctxt[12];
         ui_fmt_page_counter(ctxt, sizeof(ctxt), (uint32_t)sel + 1u, (uint32_t)count);
-        int32_t cw = s5_ui_gfx_measure_text(1u, ctxt);
+        int32_t cw = ui_measure_text(1u, ctxt);
 
         int32_t band_y0 = row_y0 + (int32_t)S5_UI_RAIL_ROWS_MAX * row_step + S5_UI_LIST_PAD;
         int32_t band_h = vp_h - band_y0;
@@ -1598,8 +1596,8 @@ static void ui_render_rail_col(int32_t surf_h, int32_t vp_h, int32_t hdr_h, int3
         ui_fill_solid_rect(surf_h, rail_x, band_y0, rail_w, band_h, C_RAIL_FOOTER);
         ui_fill_solid_rect(surf_h, rail_x, band_y0, rail_w, 1, C_LINE);
         ui_draw_tri(surf_h, rail_x + 30, band_cy, 7, 5, 0, up_col);
-        ui_draw_text_col(surf_h, is_focused_col ? S5_UI_COL_AMBER : S5_UI_COL_MUTED, 1u,
-                         rail_x + (rail_w - cw) / 2, ui_text_vcenter(band_y0, band_h, 1u), ctxt);
+        ui_draw_fdl_str(surf_h, is_focused_col ? S5_UI_COL_AMBER : S5_UI_COL_MUTED, 1u,
+                        rail_x + (rail_w - cw) / 2, ui_text_vcenter(band_y0, band_h, 1u), ctxt);
         ui_draw_tri(surf_h, rail_x + rail_w - 30, band_cy, 7, 5, 1, dn_col);
     }
 }
@@ -1607,6 +1605,7 @@ static void ui_render_rail_col(int32_t surf_h, int32_t vp_h, int32_t hdr_h, int3
 /* ========================= MAIN CONTROL PANEL ========================= */
 
 static void ui_render_panel(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t surf_h, int has_toast) {
+    uint8_t frame_lang = s5_ui_get_lang();
     uint32_t cursor = 0u, scroll_top = 0u, depth = 1u;
     S5UiHandle nav_stack[S5_UI_NAV_DEPTH];
     s5_ui_get_rail_view(&s_render_rail);
@@ -1641,7 +1640,7 @@ static void ui_render_panel(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t 
     /* Optical centering over fixed S5_UI_L1_W [0..252] so "// Luminol" stays rock-steady when L1 collapses/expands */
     int32_t slash_w = 20;
     int32_t gap_w   = 13;
-    int32_t raw_tw  = s5_ui_gfx_measure_text(0u, hdr_title);
+    int32_t raw_tw  = ui_measure_text(0u, hdr_title);
     int32_t l1_txt_cap = S5_UI_L1_W - slash_w - gap_w - 24;
     int32_t hdr_max_w = (raw_tw <= l1_txt_cap || has_toast) ? l1_txt_cap : (vp_w - 190);
     if (hdr_max_w < 80) hdr_max_w = 80;
@@ -1707,10 +1706,10 @@ static void ui_render_panel(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t 
     }
 
     if (rows_to_draw == 0u) {
-        const char *empty_msg = "当前分类暂无项目";
-        int32_t ew = s5_ui_gfx_measure_text(0u, empty_msg);
-        ui_draw_text_col(surf_h, S5_UI_COL_MUTED, 0u,
-                         rx + (rw - ew) / 2, ui_text_vcenter(hdr_h, vp_h - hdr_h, 0u), empty_msg);
+        const char *empty_msg = s5_ui_tr_lang("CORE.empty_cat", frame_lang);
+        int32_t ew = ui_measure_text(0u, empty_msg);
+        ui_draw_fdl_str(surf_h, S5_UI_COL_MUTED, 0u,
+                        rx + (rw - ew) / 2, ui_text_vcenter(hdr_h, vp_h - hdr_h, 0u), empty_msg);
     }
 
     for (uint32_t r = 0u; r < rows_to_draw; ++r) {
@@ -1756,10 +1755,11 @@ static void ui_render_panel(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t 
         int32_t content_w = val_right_x - lbl_x;
         int32_t text_y = ui_text_vcenter(ry, rh, 0u);
 
+        const char *lbl_txt = s5_ui_tr_lang(sp->label, frame_lang);
         if (vbuf[0] == '\0') {
-            ui_draw_text_fit(surf_h, lbl_col, 0u, lbl_x, text_y, content_w, 0, sp->label);
+            ui_draw_text_fit(surf_h, lbl_col, 0u, lbl_x, text_y, content_w, 0, lbl_txt);
             if (S5_LOG_ENABLED() && r < S5_UI_DIAG_MAX_ROWS) {
-                g_ui_diag.rows[r].lw = s5_ui_gfx_measure_text(0u, sp->label);
+                g_ui_diag.rows[r].lw = ui_measure_text(0u, lbl_txt);
                 g_ui_diag.rows[r].vw = 0;
                 g_ui_diag.rows[r].lbl_w = content_w;
                 g_ui_diag.rows[r].val_w = 0;
@@ -1769,8 +1769,8 @@ static void ui_render_panel(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t 
             int32_t min_gap = 16;
             int32_t avail = content_w - min_gap;
             if (avail < 0) avail = 0;
-            int32_t lw = s5_ui_gfx_measure_text(0u, sp->label);
-            int32_t vw = s5_ui_gfx_measure_text(0u, vbuf);
+            int32_t lw = ui_measure_text(0u, lbl_txt);
+            int32_t vw = ui_measure_text(0u, vbuf);
             int32_t lbl_w, val_w;
             if (lw + vw <= avail) {
                 lbl_w = lw;
@@ -1795,7 +1795,7 @@ static void ui_render_panel(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t 
                 g_ui_diag.rows[r].val_w = val_w;
                 g_ui_diag.rows[r].val_rx = val_right_x;
             }
-            ui_draw_text_fit(surf_h, lbl_col, 0u, lbl_x, text_y, lbl_w, 0, sp->label);
+            ui_draw_text_fit(surf_h, lbl_col, 0u, lbl_x, text_y, lbl_w, 0, lbl_txt);
             ui_draw_text_fit(surf_h, val_col, 0u, val_right_x - val_w, text_y, val_w, 1, vbuf);
         }
 
@@ -1847,7 +1847,7 @@ static void ui_render_toast(int32_t vp_w, int32_t surf_h, const char *toast, int
         int32_t slot_r = vp_w - 32;
         int32_t max_w = slot_r - slot_l;
         if (max_w < 120) max_w = 120;
-        int32_t raw_tw = s5_ui_gfx_measure_text(1u, toast);
+        int32_t raw_tw = ui_measure_text(1u, toast);
         int32_t max_txt_w = max_w - 48;
         if (max_txt_w < 60) max_txt_w = 60;
         int32_t txt_w = (raw_tw <= max_txt_w) ? raw_tw : max_txt_w;

@@ -64,6 +64,8 @@ s5_key_t s5_decode_phys_key(const uint32_t *pkt);
 uint32_t s5_sys_tick_ms(void);
 void     s5_fmt_str(char *buf, uint32_t *pos, uint32_t cap, const char *s);
 void     s5_fmt_u32(char *buf, uint32_t *pos, uint32_t cap, uint32_t v);
+#define S5_UI_ITEM_LANG_MODE  0xF001u
+#define S5_KV_KEY_LANG_MODE   "_ui.61441"
 #define S5_UI_ITEM_DEBUG_LOG  0xF005u
 #define S5_KV_KEY_DEBUG_LOG   "_ui.61445"
 

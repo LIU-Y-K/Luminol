@@ -2,6 +2,7 @@
 #define S5_UI_ABI_H
 
 #include <stdint.h>
+#include "s5_i18n.h"
 
 /* ============================================================================
  * Lumix DC-S5 (V2.9) DevKit Dynamic UI Framework ABI
@@ -348,6 +349,7 @@ void s5_ui_diag_event(const char *tag, uint32_t a, uint32_t b, uint32_t c);
 void s5_ui_on_egl_context_lost(uint32_t dpy, uint32_t ctx, int is_terminate);
 int  s5_ui_is_rendering(void);
 int  s5_ui_is_cb_active(void);
+int  s5_ui_is_tr_active(void);
 
 /* Internal Core <-> UI Manager API (linked into S5_DEVKIT.BIN) */
 void       s5_ui_init(void);
@@ -376,6 +378,14 @@ int        s5_ui_is_dialog_open(void);
 int        s5_ui_is_open(void);
 void       s5_ui_open(S5UiHandle page);
 void       s5_ui_close(int save_cfg);
+
+/* Internationalization (UI v2): extensible key-table translation & 3-mode policy */
+uint8_t     s5_ui_get_lang(void);
+uint8_t     s5_ui_get_lang_mode(void);
+int         s5_ui_set_lang_mode(uint8_t mode);
+int         s5_ui_register_translations(const S5TrEntry *entries, uint32_t count);
+const char *s5_ui_tr(const char *key);
+const char *s5_ui_tr_lang(const char *key, uint8_t lang);
 
 /* Input & Dynamic Refresh entrypoints (also directly callable by tests) */
 int        s5_ui_handle_key(uint32_t key);

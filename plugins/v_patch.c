@@ -58,6 +58,119 @@
 
 #define FOURCC_VPAT                  0x54415056u /* "VPAT" */
 
+static const S5TrEntry k_vp_tr[] = {
+    TRANSLATION("vp.br.200m",               S5_LANG_EN, "200M (Stock)"),
+    TRANSLATION("vp.br.200m",               S5_LANG_ZH, "200M (原厂)"),
+    TRANSLATION("vp.br.250m",               S5_LANG_EN, "250M (Stable)"),
+    TRANSLATION("vp.br.250m",               S5_LANG_ZH, "250M (稳态)"),
+    TRANSLATION("vp.br.265m",               S5_LANG_EN, "265M (Max Safe)"),
+    TRANSLATION("vp.br.265m",               S5_LANG_ZH, "265M (满血安全)"),
+    TRANSLATION("vp.caps.off",              S5_LANG_EN, "OFF (Stock 200M)"),
+    TRANSLATION("vp.caps.off",              S5_LANG_ZH, "已关闭(原厂 200M)"),
+    TRANSLATION("vp.caps.stock",            S5_LANG_EN, "HEVC Stock 200M | ALL-I 400M"),
+    TRANSLATION("vp.caps.stock",            S5_LANG_ZH, "HEVC原厂200M | ALL-I 400M"),
+    TRANSLATION("vp.caps.tail",             S5_LANG_EN, "M 24p/6K:Stock"),
+    TRANSLATION("vp.caps.tail",             S5_LANG_ZH, "M 24p/6K:原厂"),
+    TRANSLATION("vp.item.alli",             S5_LANG_EN, "Unlock 4K 400M ALL-I"),
+    TRANSLATION("vp.item.alli",             S5_LANG_ZH, "解锁 4K 400M ALL-I"),
+    TRANSLATION("vp.item.br_cap",           S5_LANG_EN, "5.9K Bitrate Cap"),
+    TRANSLATION("vp.item.br_cap",           S5_LANG_ZH, "5.9K 码率上限"),
+    TRANSLATION("vp.item.caps",             S5_LANG_EN, "Per-FPS Safe Caps"),
+    TRANSLATION("vp.item.caps",             S5_LANG_ZH, "各帧率安全上限"),
+    TRANSLATION("vp.item.enable",           S5_LANG_EN, "Video & Time Unlock"),
+    TRANSLATION("vp.item.enable",           S5_LANG_ZH, "视频规格与时长解锁"),
+    TRANSLATION("vp.item.nroff",            S5_LANG_EN, "Disable Video NR/Sharp"),
+    TRANSLATION("vp.item.nroff",            S5_LANG_ZH, "关闭视频降噪和锐化"),
+    TRANSLATION("vp.item.nroff_st",         S5_LANG_EN, "NR/Sharp Status"),
+    TRANSLATION("vp.item.nroff_st",         S5_LANG_ZH, "降噪/锐化状态"),
+    TRANSLATION("vp.item.og3k",             S5_LANG_EN, "Unlock 3K OpenGate"),
+    TRANSLATION("vp.item.og3k",             S5_LANG_ZH, "解锁 3K OpenGate"),
+    TRANSLATION("vp.item.og6k",             S5_LANG_EN, "Unlock 6K OpenGate"),
+    TRANSLATION("vp.item.og6k",             S5_LANG_ZH, "解锁 6K OpenGate"),
+    TRANSLATION("vp.item.refresh",          S5_LANG_EN, "Re-verify & Sync Menu"),
+    TRANSLATION("vp.item.refresh",          S5_LANG_ZH, "重新校验并刷新菜单"),
+    TRANSLATION("vp.item.status",           S5_LANG_EN, "Anchor & VBV2 Status"),
+    TRANSLATION("vp.item.status",           S5_LANG_ZH, "锚点与VBV2状态"),
+    TRANSLATION("vp.nroff.active_boot",     S5_LANG_EN, "Active (this boot)"),
+    TRANSLATION("vp.nroff.active_boot",     S5_LANG_ZH, "已生效（本次开机）"),
+    TRANSLATION("vp.nroff.active_rest",     S5_LANG_EN, "Active (stock after reboot)"),
+    TRANSLATION("vp.nroff.active_rest",     S5_LANG_ZH, "已生效（重启后恢复原厂）"),
+    TRANSLATION("vp.nroff.fw_mismatch",     S5_LANG_EN, "Inactive: FW mismatch"),
+    TRANSLATION("vp.nroff.fw_mismatch",     S5_LANG_ZH, "未生效：固件不匹配"),
+    TRANSLATION("vp.nroff.off",             S5_LANG_EN, "OFF (Stock NR/Sharp)"),
+    TRANSLATION("vp.nroff.off",             S5_LANG_ZH, "关闭（原厂画质）"),
+    TRANSLATION("vp.nroff.pending",         S5_LANG_EN, "Pending reboot"),
+    TRANSLATION("vp.nroff.pending",         S5_LANG_ZH, "等待重启后生效"),
+    TRANSLATION("vp.nroff.write_fail",      S5_LANG_EN, "Write failed, reboot to check"),
+    TRANSLATION("vp.nroff.write_fail",      S5_LANG_ZH, "写入失败，请重启检查"),
+    TRANSLATION("vp.og3k.48p",              S5_LANG_EN, "48p Only (NTSC)"),
+    TRANSLATION("vp.og3k.48p",              S5_LANG_ZH, "仅 48p (NTSC)"),
+    TRANSLATION("vp.og3k.60p50p",           S5_LANG_EN, "60p/50p Only"),
+    TRANSLATION("vp.og3k.60p50p",           S5_LANG_ZH, "仅 60p/50p"),
+    TRANSLATION("vp.og3k.all",              S5_LANG_EN, "All 48/50/60p"),
+    TRANSLATION("vp.og3k.all",              S5_LANG_ZH, "全开 48/50/60p"),
+    TRANSLATION("vp.og3k.off",              S5_LANG_EN, "OFF (Stock)"),
+    TRANSLATION("vp.og3k.off",              S5_LANG_ZH, "关闭 (原厂)"),
+    TRANSLATION("vp.st.anchor_err",         S5_LANG_EN, "Anchor err "),
+    TRANSLATION("vp.st.anchor_err",         S5_LANG_ZH, "锚点异常 "),
+    TRANSLATION("vp.st.anchor_pfx",         S5_LANG_EN, "A"),
+    TRANSLATION("vp.st.anchor_pfx",         S5_LANG_ZH, "锚"),
+    TRANSLATION("vp.st.fmt_vbv_err",        S5_LANG_EN, "Fmt/VBV anchor err"),
+    TRANSLATION("vp.st.fmt_vbv_err",        S5_LANG_ZH, "格式/VBV锚点异常"),
+    TRANSLATION("vp.st.hook_fail",          S5_LANG_EN, "Hook failed (rolled back)"),
+    TRANSLATION("vp.st.hook_fail",          S5_LANG_ZH, "Hook挂接失败(已回滚)"),
+    TRANSLATION("vp.st.prefill_fail",       S5_LANG_EN, "RC prefill failed"),
+    TRANSLATION("vp.st.prefill_fail",       S5_LANG_ZH, "码控表预填失败"),
+    TRANSLATION("vp.tab",                   S5_LANG_EN, "Video Unlock"),
+    TRANSLATION("vp.tab",                   S5_LANG_ZH, "视频解锁"),
+    TRANSLATION("vp.toast.err_anchor",      S5_LANG_EN, "Anchor mismatch, writes aborted"),
+    TRANSLATION("vp.toast.err_anchor",      S5_LANG_ZH, "锚点不匹配，已中止写入"),
+    TRANSLATION("vp.toast.err_hook",        S5_LANG_EN, "Hook install failed, rolled back"),
+    TRANSLATION("vp.toast.err_hook",        S5_LANG_ZH, "Hook挂接失败，已安全回滚"),
+    TRANSLATION("vp.toast.err_prefill",     S5_LANG_EN, "RC table prefill failed, aborted"),
+    TRANSLATION("vp.toast.err_prefill",     S5_LANG_ZH, "码控表预填失败，已中止"),
+    TRANSLATION("vp.toast.need_enable",     S5_LANG_EN, "Enable Video Unlock first"),
+    TRANSLATION("vp.toast.need_enable",     S5_LANG_ZH, "请先开启视频解锁总开关"),
+    TRANSLATION("vp.toast.nroff_off",       S5_LANG_EN, "OFF: stock restored after reboot"),
+    TRANSLATION("vp.toast.nroff_off",       S5_LANG_ZH, "已关闭：重启相机后恢复原厂"),
+    TRANSLATION("vp.toast.nroff_on",        S5_LANG_EN, "ON: takes effect after reboot"),
+    TRANSLATION("vp.toast.nroff_on",        S5_LANG_ZH, "已开启：重启相机后生效"),
+    TRANSLATION("vp.toast.nroff_rec",       S5_LANG_EN, "Stop recording before changing"),
+    TRANSLATION("vp.toast.nroff_rec",       S5_LANG_ZH, "录制中禁止修改，请先停止录制"),
+    TRANSLATION("vp.toast.nroff_stage_err", S5_LANG_EN, "Stage failed, exit menu to save"),
+    TRANSLATION("vp.toast.nroff_stage_err", S5_LANG_ZH, "配置暂存失败，请退出菜单保存"),
+    TRANSLATION("vp.toast.og3k_48p",        S5_LANG_EN, "3K OpenGate 48p (NTSC) ON"),
+    TRANSLATION("vp.toast.og3k_48p",        S5_LANG_ZH, "已开启 3K OpenGate 48p (NTSC)"),
+    TRANSLATION("vp.toast.og3k_60p50p",     S5_LANG_EN, "3K OpenGate 60p/50p ON"),
+    TRANSLATION("vp.toast.og3k_60p50p",     S5_LANG_ZH, "已开启 3K OpenGate 60p/50p"),
+    TRANSLATION("vp.toast.og3k_all",        S5_LANG_EN, "3K OpenGate 48/50/60p ON"),
+    TRANSLATION("vp.toast.og3k_all",        S5_LANG_ZH, "已开启 3K OpenGate 48/50/60p"),
+    TRANSLATION("vp.toast.og3k_anchor",     S5_LANG_EN, "3K OpenGate anchor check failed"),
+    TRANSLATION("vp.toast.og3k_anchor",     S5_LANG_ZH, "3K OpenGate 锚点校验失败"),
+    TRANSLATION("vp.toast.og3k_off",        S5_LANG_EN, "3K OpenGate OFF (Stock)"),
+    TRANSLATION("vp.toast.og3k_off",        S5_LANG_ZH, "已关闭 3K OpenGate (恢复原厂)"),
+    TRANSLATION("vp.toast.on_200m",         S5_LANG_EN, "Video Unlock ON (200M Stock)"),
+    TRANSLATION("vp.toast.on_200m",         S5_LANG_ZH, "已开启视频解锁 (200M原厂)"),
+    TRANSLATION("vp.toast.on_250m",         S5_LANG_EN, "Video Unlock ON (250M Stable)"),
+    TRANSLATION("vp.toast.on_250m",         S5_LANG_ZH, "已开启视频解锁 (250M稳态)"),
+    TRANSLATION("vp.toast.on_265m",         S5_LANG_EN, "Video Unlock ON (265M Max)"),
+    TRANSLATION("vp.toast.on_265m",         S5_LANG_ZH, "已开启视频解锁 (265M满血)"),
+    TRANSLATION("vp.toast.rec_br",          S5_LANG_EN, "Stop recording before changing bitrate"),
+    TRANSLATION("vp.toast.rec_br",          S5_LANG_ZH, "录制中禁止切码率，请先停止"),
+    TRANSLATION("vp.toast.rec_cfg",         S5_LANG_EN, "Stop recording before changing settings"),
+    TRANSLATION("vp.toast.rec_cfg",         S5_LANG_ZH, "录制中禁止修改设置，请先停止"),
+    TRANSLATION("vp.toast.rec_refresh",     S5_LANG_EN, "Stop recording before refreshing"),
+    TRANSLATION("vp.toast.rec_refresh",     S5_LANG_ZH, "录制中禁止刷新，请先停止录制"),
+    TRANSLATION("vp.toast.rec_toggle",      S5_LANG_EN, "Stop recording before toggling unlock"),
+    TRANSLATION("vp.toast.rec_toggle",      S5_LANG_ZH, "录制中禁止切换解锁，请先停止"),
+    TRANSLATION("vp.toast.refreshed",       S5_LANG_EN, "Refreshed: menu & bitrate synced"),
+    TRANSLATION("vp.toast.refreshed",       S5_LANG_ZH, "刷新成功: 实时菜单与码率已同步"),
+    TRANSLATION("vp.toast.restored",        S5_LANG_EN, "Restored stock video modes & bitrate"),
+    TRANSLATION("vp.toast.restored",        S5_LANG_ZH, "已恢复原厂视频规格与码率"),
+    TRANSLATION("vp.toast.switch_mov",      S5_LANG_EN, "Active (switch to MOV to see modes)"),
+    TRANSLATION("vp.toast.switch_mov",      S5_LANG_ZH, "已生效(切至MOV即可见解锁规格)"),
+};
+
 /* Verified MC801 V2.90 03_program.bin hook sites (all clear of S5_PROTECTED_RANGES) */
 #define VA_VP_REC_LIMIT              0x06826102u
 #define VA_VP_QID_ALLOW              0x0646287Eu
@@ -195,12 +308,14 @@ static const uint32_t VP_S74C_VBV2_ADDR[VP_ENC_MODE_COUNT] = {
 
 static const uint32_t VP_BITRATE_MBPS[VP_BR_COUNT] = { 200u, 250u, 265u };
 static const char *const VP_BR_LABELS[VP_BR_COUNT] = {
-    "200M (原厂)", "250M (稳态)", "265M (满血安全)",
+    "vp.br.200m",
+    "vp.br.250m",
+    "vp.br.265m",
 };
 static const char *const VP_ON_TOASTS[VP_BR_COUNT] = {
-    "已开启视频解锁 (200M原厂)",
-    "已开启视频解锁 (250M稳态)",
-    "已开启视频解锁 (265M满血)",
+    "vp.toast.on_200m",
+    "vp.toast.on_250m",
+    "vp.toast.on_265m",
 };
 
 static const uint16_t VP_QIDS_OG_NTSC[]    = { 0x00EDu };          /* 6K OG 23.98p (stock 200M; 5.4K OG 0x00F0/0x00EF excluded: #55) */
@@ -1279,10 +1394,10 @@ static void vp_on_deinit(void) {
 
 static const char *vp_init_err_toast(void) {
     if (s_init_err == VP_INIT_ERR_HOOK)
-        return "Hook挂接失败，已安全回滚";
+        return "vp.toast.err_hook";
     if (s_init_err == VP_INIT_ERR_PREFILL)
-        return "码控表预填失败，已中止";
-    return "锚点不匹配，已中止写入";
+        return "vp.toast.err_prefill";
+    return "vp.toast.err_anchor";
 }
 
 static int32_t vp_get_i32(void *ctx) {
@@ -1293,7 +1408,7 @@ static void vp_set_enabled(void *ctx, int32_t v) {
     if (vp_is_recording()) {
         if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
             if (s_api->ui_toast)
-                s_api->ui_toast("录制中禁止切换视频解锁，请先停止录制", 1800u);
+                s_api->ui_toast("vp.toast.rec_toggle", 1800u);
             s_api->ui_invalidate();
         }
         return;
@@ -1318,7 +1433,7 @@ static void vp_set_enabled(void *ctx, int32_t v) {
                            ? (uint32_t)s_br_idx : (uint32_t)VP_BR_200M;
             s_api->ui_toast(VP_ON_TOASTS[idx], 1500u);
         } else {
-            s_api->ui_toast("已恢复原厂视频规格与码率", 1500u);
+            s_api->ui_toast("vp.toast.restored", 1500u);
         }
         s_api->ui_invalidate();
     }
@@ -1328,7 +1443,7 @@ static void vp_set_bitrate(void *ctx, int32_t v) {
     if (vp_is_recording()) {
         if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
             if (s_api->ui_toast)
-                s_api->ui_toast("录制中禁止切换码率，请先停止录制", 1800u);
+                s_api->ui_toast("vp.toast.rec_br", 1800u);
             s_api->ui_invalidate();
         }
         return;
@@ -1356,7 +1471,7 @@ static void vp_set_og_en(void *ctx, int32_t v) {
     if (vp_is_recording()) {
         if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
             if (s_api->ui_toast)
-                s_api->ui_toast("录制中禁止修改视频设置，请先停止录制", 1800u);
+                s_api->ui_toast("vp.toast.rec_cfg", 1800u);
             s_api->ui_invalidate();
         }
         return;
@@ -1382,7 +1497,7 @@ static void vp_set_alli_en(void *ctx, int32_t v) {
     if (vp_is_recording()) {
         if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
             if (s_api->ui_toast)
-                s_api->ui_toast("录制中禁止修改视频设置，请先停止录制", 1800u);
+                s_api->ui_toast("vp.toast.rec_cfg", 1800u);
             s_api->ui_invalidate();
         }
         return;
@@ -1409,7 +1524,7 @@ static void vp_set_og3k_mode(void *ctx, int32_t v) {
     if (vp_is_recording()) {
         if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
             if (s_api->ui_toast)
-                s_api->ui_toast("录制中禁止修改视频设置，请先停止录制", 1800u);
+                s_api->ui_toast("vp.toast.rec_cfg", 1800u);
             s_api->ui_invalidate();
         }
         return;
@@ -1417,7 +1532,7 @@ static void vp_set_og3k_mode(void *ctx, int32_t v) {
     if (!s_core_valid || !s_og3k_p3_anchors) {
         if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
             if (s_api->ui_toast)
-                s_api->ui_toast(s_core_valid ? "3K OpenGate 锚点校验失败" : vp_init_err_toast(), 1500u);
+                s_api->ui_toast(s_core_valid ? "vp.toast.og3k_anchor" : vp_init_err_toast(), 1500u);
             s_api->ui_invalidate();
         }
         return;
@@ -1432,13 +1547,13 @@ static void vp_set_og3k_mode(void *ctx, int32_t v) {
     if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
         if (s_api->ui_toast) {
             if (v == VP_OG3K_OFF)
-                s_api->ui_toast("已关闭 3K OpenGate (恢复原厂)", 1500u);
+                s_api->ui_toast("vp.toast.og3k_off", 1500u);
             else if (v == VP_OG3K_48P)
-                s_api->ui_toast("已开启 3K OpenGate 48p (NTSC)", 1500u);
+                s_api->ui_toast("vp.toast.og3k_48p", 1500u);
             else if (v == VP_OG3K_60P50P)
-                s_api->ui_toast("已开启 3K OpenGate 60p/50p", 1500u);
+                s_api->ui_toast("vp.toast.og3k_60p50p", 1500u);
             else
-                s_api->ui_toast("已开启 3K OpenGate 48/50/60p", 1500u);
+                s_api->ui_toast("vp.toast.og3k_all", 1500u);
         }
         s_api->ui_invalidate();
     }
@@ -1450,12 +1565,12 @@ static void vp_fmt_caps(void *ctx, char *buf, uint32_t cap) {
     if (!buf || cap < 8u) return;
     buf[0] = '\0';
     if (!vp_is_active()) {
-        s5_str_append(buf, &pos, cap, "已关闭(原厂 200M)");
+        s5_str_append(buf, &pos, cap, S5_API_TR(s_api, "vp.caps.off"));
         return;
     }
     uint32_t b_idx = vp_eff_br_idx();
     if (b_idx == (uint32_t)VP_BR_200M) {
-        s5_str_append(buf, &pos, cap, "HEVC原厂200M | ALL-I 400M");
+        s5_str_append(buf, &pos, cap, S5_API_TR(s_api, "vp.caps.stock"));
         return;
     }
     uint32_t m29 = vp_clamp_enc_mbps(0x1056u, VP_BITRATE_MBPS[b_idx]);
@@ -1464,7 +1579,7 @@ static void vp_fmt_caps(void *ctx, char *buf, uint32_t cap) {
     s5_str_append_u32(buf, &pos, cap, m29);
     s5_str_append(buf, &pos, cap, "M 25p:");
     s5_str_append_u32(buf, &pos, cap, m25);
-    s5_str_append(buf, &pos, cap, "M 24p/6K:原厂");
+    s5_str_append(buf, &pos, cap, S5_API_TR(s_api, "vp.caps.tail"));
 }
 
 static void vp_fmt_status(void *ctx, char *buf, uint32_t cap) {
@@ -1473,24 +1588,24 @@ static void vp_fmt_status(void *ctx, char *buf, uint32_t cap) {
     if (!buf || cap < 8u) return;
     buf[0] = '\0';
     if (s_init_err == VP_INIT_ERR_HOOK) {
-        s5_str_append(buf, &pos, cap, "Hook挂接失败(已回滚)");
+        s5_str_append(buf, &pos, cap, S5_API_TR(s_api, "vp.st.hook_fail"));
         return;
     }
     if (s_init_err == VP_INIT_ERR_PREFILL) {
-        s5_str_append(buf, &pos, cap, "码控表预填失败");
+        s5_str_append(buf, &pos, cap, S5_API_TR(s_api, "vp.st.prefill_fail"));
         return;
     }
     if (!s_core_valid) {
         if (s_anchors_ok == (uint8_t)VP_ARR_LEN(k_core_anchors)) {
-            s5_str_append(buf, &pos, cap, "格式/VBV锚点异常");
+            s5_str_append(buf, &pos, cap, S5_API_TR(s_api, "vp.st.fmt_vbv_err"));
         } else {
-            s5_str_append(buf, &pos, cap, "锚点异常 ");
+            s5_str_append(buf, &pos, cap, S5_API_TR(s_api, "vp.st.anchor_err"));
             s5_str_append_u32(buf, &pos, cap, s_anchors_ok);
             s5_str_append(buf, &pos, cap, "/11");
         }
         return;
     }
-    s5_str_append(buf, &pos, cap, "锚");
+    s5_str_append(buf, &pos, cap, S5_API_TR(s_api, "vp.st.anchor_pfx"));
     s5_str_append_u32(buf, &pos, cap, s_anchors_ok);
     s5_str_append(buf, &pos, cap, "/11 H");
     s5_str_append_u32(buf, &pos, cap, s_hooks_ok);
@@ -1510,7 +1625,7 @@ static void vp_act_refresh(void *ctx) {
     (void)ctx;
     if (vp_is_recording()) {
         if (s_api && s_api->ui_toast)
-            s_api->ui_toast("录制中禁止刷新，请先停止录制", 1800u);
+            s_api->ui_toast("vp.toast.rec_refresh", 1800u);
         return;
     }
     if (!s_core_valid) {
@@ -1521,7 +1636,7 @@ static void vp_act_refresh(void *ctx) {
     }
     if (!s_enabled) {
         if (s_api && s_api->ui_toast)
-            s_api->ui_toast("请先开启视频解锁总开关", 1500u);
+            s_api->ui_toast("vp.toast.need_enable", 1500u);
         return;
     }
     vp_update_latched_br();
@@ -1529,9 +1644,9 @@ static void vp_act_refresh(void *ctx) {
     vp_write_log();
     if (s_api) {
         if (s_live_kind != VP_LIVE_SKIP)
-            s_api->ui_toast("刷新成功: 实时菜单与码率已同步", 1500u);
+            s_api->ui_toast("vp.toast.refreshed", 1500u);
         else
-            s_api->ui_toast("已生效(切至MOV即可见解锁规格)", 1500u);
+            s_api->ui_toast("vp.toast.switch_mov", 1500u);
         s_api->ui_invalidate();
     }
 }
@@ -1602,7 +1717,7 @@ static void vp_nroff_set_enabled(void *ctx, int32_t v) {
     int32_t nv = (v != 0) ? 1 : 0;
     if (s_nroff_ready && vp_is_recording()) {
         if (s_api && s_api->ui_is_open && s_api->ui_is_open() && s_api->ui_toast)
-            s_api->ui_toast("录制中禁止修改，请先停止录制", 1800u);
+            s_api->ui_toast("vp.toast.nroff_rec", 1800u);
         return;
     }
     if (nv == s_nroff_enabled)
@@ -1615,11 +1730,11 @@ static void vp_nroff_set_enabled(void *ctx, int32_t v) {
         s_api->ui_invalidate();
         if (s_api->ui_toast) {
             if (!staged)
-                s_api->ui_toast("配置暂存失败，请退出菜单保存", 1800u);
+                s_api->ui_toast("vp.toast.nroff_stage_err", 1800u);
             else if (nv)
-                s_api->ui_toast("已开启：重启相机后生效", 1800u);
+                s_api->ui_toast("vp.toast.nroff_on", 1800u);
             else
-                s_api->ui_toast("已关闭：重启相机后恢复原厂", 1800u);
+                s_api->ui_toast("vp.toast.nroff_off", 1800u);
         }
     }
 }
@@ -1632,18 +1747,18 @@ static void vp_nroff_fmt_status(void *ctx, char *buf, uint32_t max_len) {
     buf[0] = '\0';
     uint32_t rc = s_nroff_core.rc;
     if (rc == NROF_CORE_RC_MODEL_BAD || rc == NROF_CORE_RC_ANCHOR_BAD) {
-        s5_str_append(buf, &pos, max_len, "未生效：固件不匹配");
+        s5_str_append(buf, &pos, max_len, S5_API_TR(s_api, "vp.nroff.fw_mismatch"));
     } else if (rc == NROF_CORE_RC_WRITE_FAIL) {
-        s5_str_append(buf, &pos, max_len, "写入失败，请重启检查");
+        s5_str_append(buf, &pos, max_len, S5_API_TR(s_api, "vp.nroff.write_fail"));
     } else if (s_nroff_applied) {
         if (s_nroff_enabled)
-            s5_str_append(buf, &pos, max_len, "已生效（本次开机）");
+            s5_str_append(buf, &pos, max_len, S5_API_TR(s_api, "vp.nroff.active_boot"));
         else
-            s5_str_append(buf, &pos, max_len, "已生效（重启后恢复原厂）");
+            s5_str_append(buf, &pos, max_len, S5_API_TR(s_api, "vp.nroff.active_rest"));
     } else if (s_nroff_enabled) {
-        s5_str_append(buf, &pos, max_len, "等待重启后生效");
+        s5_str_append(buf, &pos, max_len, S5_API_TR(s_api, "vp.nroff.pending"));
     } else {
-        s5_str_append(buf, &pos, max_len, "关闭（原厂画质）");
+        s5_str_append(buf, &pos, max_len, S5_API_TR(s_api, "vp.nroff.off"));
     }
 }
 
@@ -1749,6 +1864,7 @@ static int vp_on_register(const S5PluginCtx *ctx) {
         return -1;
     const S5CoreApi *api = &s_api_store;
     s_api              = api;
+    (void)S5_API_REG_TR(s_api, k_vp_tr);
     s_enabled          = 1;
     s_br_idx           = VP_BR_200M; /* Conservative stock 200M default */
     s_og_en            = 1;
@@ -1839,7 +1955,7 @@ static int vp_on_register(const S5PluginCtx *ctx) {
         }
     }
 
-    S5UiHandle l1 = api->ui_add_l1_tab("视频解锁", FOURCC_VPAT);
+    S5UiHandle l1 = api->ui_add_l1_tab("vp.tab", FOURCC_VPAT);
     if (l1 < 0) {
         vp_on_deinit();
         return -10;
@@ -1849,51 +1965,51 @@ static int vp_on_register(const S5PluginCtx *ctx) {
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 1u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "视频规格与时长解锁",
+            .label = "vp.item.enable",
             .ctx = &s_enabled, .get_val = vp_get_i32, .set_val = vp_set_enabled,
         },
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 2u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "5.9K 码率上限",
+            .label = "vp.item.br_cap",
             .enum_labels = VP_BR_LABELS, .enum_count = VP_BR_COUNT,
             .ctx = &s_br_idx, .get_val = vp_get_i32, .set_val = vp_set_bitrate,
         },
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 3u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "解锁 6K OpenGate",
+            .label = "vp.item.og6k",
             .ctx = &s_og_en, .get_val = vp_get_i32, .set_val = vp_set_og_en,
         },
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 4u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "解锁 4K 400M ALL-I",
+            .label = "vp.item.alli",
             .ctx = &s_alli_en, .get_val = vp_get_i32, .set_val = vp_set_alli_en,
         },
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 8u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "解锁 3K OpenGate",
+            .label = "vp.item.og3k",
             .enum_labels = VP_OG3K_LABELS, .enum_count = VP_OG3K_COUNT,
             .ctx = &s_og3k_mode, .get_val = vp_get_i32, .set_val = vp_set_og3k_mode,
         },
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 5u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "各帧率安全上限",
+            .label = "vp.item.caps",
             .format_val = vp_fmt_caps,
         },
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 6u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON | S5_UI_FLAG_LIVE,
             .refresh_ms = 500u,
-            .label = "锚点与VBV2状态",
+            .label = "vp.item.status",
             .format_val = vp_fmt_status,
         },
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 7u, .kind = S5_UI_ACTION,
-            .label = "重新校验并刷新菜单",
+            .label = "vp.item.refresh",
             .on_action = vp_act_refresh,
         },
     };
@@ -1908,13 +2024,13 @@ static int vp_on_register(const S5PluginCtx *ctx) {
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 9u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "关闭视频降噪和锐化",
+            .label = "vp.item.nroff",
             .get_val = vp_nroff_get_enabled, .set_val = vp_nroff_set_enabled,
         },
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 10u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "降噪/锐化状态",
+            .label = "vp.item.nroff_st",
             .format_val = vp_nroff_fmt_status,
         },
     };

@@ -126,7 +126,7 @@ static const S5KvSvc g_svc_kv = {
 };
 
 static const S5UiSvc g_svc_ui = {
-    .version              = 1u,
+    .version              = 2u,
     .struct_size          = (uint32_t)sizeof(S5UiSvc),
     .gfx_rect_rgba8       = s5_gfx_rect_rgba8,
     .gfx_fill_rrect       = s5_ui_gfx_fill_rrect,
@@ -149,6 +149,11 @@ static const S5UiSvc g_svc_ui = {
     .is_open              = s5_ui_is_open,
     .open                 = s5_ui_open,
     .close                = s5_ui_close,
+    .get_lang              = s5_ui_get_lang,
+    .get_lang_mode         = s5_ui_get_lang_mode,
+    .set_lang_mode         = s5_ui_set_lang_mode,
+    .register_translations = s5_ui_register_translations,
+    .tr                    = s5_ui_tr,
 };
 
 static const S5KeySvc g_svc_key = {
@@ -230,7 +235,7 @@ static void core_register_services(void) {
     (void)s5_service_register(S5_SVC_HEAP,  1u, &g_svc_heap);
     (void)s5_service_register(S5_SVC_FS,    g_svc_fs.version, &g_svc_fs);
     (void)s5_service_register(S5_SVC_KV,    1u, &g_svc_kv);
-    (void)s5_service_register(S5_SVC_UI,    1u, &g_svc_ui);
+    (void)s5_service_register(S5_SVC_UI,    g_svc_ui.version, &g_svc_ui);
     (void)s5_service_register(S5_SVC_KEY,   1u, &g_svc_key);
     (void)s5_service_register(S5_SVC_PHOTO, 1u, &g_svc_photo);
     (void)s5_service_register(S5_SVC_NET,   1u, &g_svc_net);

@@ -263,6 +263,12 @@ typedef struct {
     /* Sys v2 unified debug-log control (ABI v3.2) */
     int           (*log_is_enabled)(void);
     int           (*log_flush)(void);
+    /* UI v2 i18n translation table (ABI v3.3) */
+    uint8_t       (*ui_get_lang)(void);
+    uint8_t       (*ui_get_lang_mode)(void);
+    int           (*ui_set_lang_mode)(uint8_t mode);
+    int           (*ui_register_translations)(const S5TrEntry *entries, uint32_t count);
+    const char   *(*ui_tr)(const char *key);
 } S5CoreApi;
 
 /* ============================================================================
@@ -329,6 +335,63 @@ static inline int s5_api_log_flush(const S5CoreApi *api) {
     } while (0)
 #define S5_API_LOG_FLUSH(api)    ((void)s5_api_log_flush((api)))
 
+/* ============================================================================
+ * Internationalization Helpers (UI v2: S5_UI_REG_TR / S5_UI_TR / S5_API_*)
+ * Safe against older v1 Core (no-op register / passthrough lookup if v2 absent).
+ * ============================================================================ */
+static inline uint8_t s5_ui_svc_lang(const S5UiSvc *ui) {
+    if (ui &&
+        ui->struct_size >= (uint32_t)(offsetof(S5UiSvc, get_lang) + sizeof(ui->get_lang)) &&
+        ui->get_lang)
+        return ui->get_lang();
+    return S5_LANG_EN;
+}
+
+static inline int s5_ui_svc_reg_tr(const S5UiSvc *ui, const S5TrEntry *entries, uint32_t count) {
+    if (ui &&
+        ui->struct_size >= (uint32_t)(offsetof(S5UiSvc, register_translations) + sizeof(ui->register_translations)) &&
+        ui->register_translations)
+        return ui->register_translations(entries, count);
+    return 0;
+}
+
+static inline const char *s5_ui_svc_tr(const S5UiSvc *ui, const char *key) {
+    if (ui &&
+        ui->struct_size >= (uint32_t)(offsetof(S5UiSvc, tr) + sizeof(ui->tr)) &&
+        ui->tr)
+        return ui->tr(key);
+    return key ? key : "";
+}
+
+static inline uint8_t s5_api_lang(const S5CoreApi *api) {
+    if (api &&
+        api->struct_size >= (uint32_t)(offsetof(S5CoreApi, ui_get_lang) + sizeof(api->ui_get_lang)) &&
+        api->ui_get_lang)
+        return api->ui_get_lang();
+    return S5_LANG_EN;
+}
+
+static inline int s5_api_reg_tr(const S5CoreApi *api, const S5TrEntry *entries, uint32_t count) {
+    if (api &&
+        api->struct_size >= (uint32_t)(offsetof(S5CoreApi, ui_register_translations) + sizeof(api->ui_register_translations)) &&
+        api->ui_register_translations)
+        return api->ui_register_translations(entries, count);
+    return 0;
+}
+
+static inline const char *s5_api_tr(const S5CoreApi *api, const char *key) {
+    if (api &&
+        api->struct_size >= (uint32_t)(offsetof(S5CoreApi, ui_tr) + sizeof(api->ui_tr)) &&
+        api->ui_tr)
+        return api->ui_tr(key);
+    return key ? key : "";
+}
+
+#define S5_UI_REG_TR(ui, arr)   s5_ui_svc_reg_tr((ui), (arr), S5_TR_COUNT(arr))
+#define S5_UI_TR(ui, key)       s5_ui_svc_tr((ui), (key))
+#define S5_API_REG_TR(api, arr) s5_api_reg_tr((api), (arr), S5_TR_COUNT(arr))
+#define S5_API_TR(api, key)     s5_api_tr((api), (key))
+
 static inline int s5_plugin_bind_api(const S5PluginCtx *ctx, S5CoreApi *out) {
     if (!ctx || !out || ctx->abi_major != S5_PLUGIN_ABI_MAJOR || !ctx->query_service)
         return -1;
@@ -392,7 +455,7 @@ static inline int s5_plugin_bind_api(const S5PluginCtx *ctx, S5CoreApi *out) {
         out->kv_exists = kv->exists; out->kv_del = kv->del;
         out->kv_clear_self = kv->clear_self; out->kv_flush = kv->flush;
     }
-    if (ui && ui->struct_size >= (uint32_t)sizeof(S5UiSvc)) {
+    if (ui && ui->struct_size >= (uint32_t)(offsetof(S5UiSvc, close) + sizeof(ui->close))) {
         out->gfx_rect_rgba8 = ui->gfx_rect_rgba8; out->gfx_fill_rrect = ui->gfx_fill_rrect;
         out->gfx_draw_text = ui->gfx_draw_text; out->gfx_measure_text = ui->gfx_measure_text;
         out->fw_egl_query_surface = ui->fw_egl_query_surface; out->fw_commit_ui = ui->fw_commit_ui;
@@ -403,6 +466,13 @@ static inline int s5_plugin_bind_api(const S5PluginCtx *ctx, S5CoreApi *out) {
         out->ui_mark_cfg_dirty = ui->mark_cfg_dirty; out->ui_toast = ui->toast;
         out->ui_show_dialog = ui->show_dialog; out->ui_close_dialog = ui->close_dialog;
         out->ui_is_open = ui->is_open; out->ui_open = ui->open; out->ui_close = ui->close;
+        if (ui->struct_size >= (uint32_t)(offsetof(S5UiSvc, tr) + sizeof(ui->tr))) {
+            out->ui_get_lang              = ui->get_lang;
+            out->ui_get_lang_mode         = ui->get_lang_mode;
+            out->ui_set_lang_mode         = ui->set_lang_mode;
+            out->ui_register_translations = ui->register_translations;
+            out->ui_tr                    = ui->tr;
+        }
     }
     if (key && key->struct_size >= (uint32_t)sizeof(S5KeySvc)) {
         out->key_register = key->register_hook; out->key_unregister = key->unregister_hook;
