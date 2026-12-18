@@ -185,12 +185,12 @@ static uint8_t           s_pb3_installed    = 0u;
 static volatile uint8_t  s_dial_armed       = 0u; /* 1 = 已按下快捷键进入单手拨轮调倍态 */
 
 /* 配置项（工作模式经 S5_UI_FLAG_PERSIST 持久化；录像锁倍默认 OFF 且仅锁定手动 Crop 模式） */
-static int32_t           s_mode             = HZ_MODE_OFF;
-static int32_t           s_target_pct       = 150;
-static int32_t           s_hotkey_preset    = HZ_KEY_FN2;
-static int32_t           s_crop_style       = HZ_CROP_TRUE_PIXEL;
-static int32_t           s_rec_lock         = 0;
-static int32_t           s_hud_enable       = 1;
+static volatile int32_t  s_mode             = HZ_MODE_OFF;
+static volatile int32_t  s_target_pct       = 150;
+static volatile int32_t  s_hotkey_preset    = HZ_KEY_FN2;
+static volatile int32_t  s_crop_style       = HZ_CROP_TRUE_PIXEL;
+static volatile int32_t  s_rec_lock         = 0;
+static volatile int32_t  s_hud_enable       = 1;
 
 /* 运行时计算态与实机遥测 (volatile 保障跨任务可见性) */
 static volatile uint32_t s_active_q10       = HZ_Q10_ONE;
@@ -354,20 +354,21 @@ static uint32_t hz_compute_target_q10(void) {
         return HZ_Q10_ONE;
     }
 
+    /* 始终刷新镜头实时遥测，确保 Crop 录像锁倍期间 HUD 焦距显示不冻结 */
+    uint16_t focal_x10 = 0u, fmin = 0u, fmax = 0u;
+    hz_read_lens_telemetry(&focal_x10, &fmin, &fmax);
+    s_last_focal_x10 = focal_x10;
+    s_last_fmin      = fmin;
+    s_last_fmax      = fmax;
+
     /* 录像锁倍仅锁定手动裁切模式 (Crop)；混合变焦 (Hybrid) 录制中始终跟随镜头变焦环实时联动，
-     * 避免广角起录拧向长焦不裁切、或长焦起录回拧广角被卡死在裁切倍率的问题（同时兼容旧版 KV）。 */
+     * 避免广角起录拧向长焦不裁切、或长焦起录回拧广角被卡死在裁切倍率的问题。 */
     if (s_rec_lock && mode == HZ_MODE_CROP && hz_rd8(VA_OSD_MOVIE_REC_U8) != 0u) {
         uint32_t held = s_active_q10;
         if (held < HZ_Q10_ONE) held = HZ_Q10_ONE;
         if (held > HZ_Q10_MAX) held = HZ_Q10_MAX;
         return held;
     }
-
-    uint16_t focal_x10 = 0u, fmin = 0u, fmax = 0u;
-    hz_read_lens_telemetry(&focal_x10, &fmin, &fmax);
-    s_last_focal_x10 = focal_x10;
-    s_last_fmin      = fmin;
-    s_last_fmax      = fmax;
 
     uint32_t q10 = hz_compute_q10(mode, s_target_pct, focal_x10, fmin, fmax);
     s_active_q10 = q10;
@@ -508,7 +509,7 @@ static uint32_t hz_hook_exif_35mm_val(void *dst, const void *src, uint32_t type,
     if (!orig) return 0u;
 
     uint32_t cur_dst = (uint32_t)(uintptr_t)dst;
-    int dst_ok = (armed_dst == 0u) || ((uint32_t)(cur_dst - armed_dst) <= 16u);
+    int dst_ok = (armed_dst != 0u) && ((uint32_t)(cur_dst - armed_dst) <= 16u);
 
     if (is_a405 && dst_ok && !s_deinited && !s_hooks_quiesce && s_mode != HZ_MODE_OFF &&
         src && type == 3u && count == 1u &&
@@ -577,6 +578,8 @@ static int hz_try_install_pb3_exif_hooks(void) {
         (void)s_hook->hook_remove(s_hook_exif_hdr_id);
         s_hook_exif_hdr_id = S5_HOOK_INVALID_ID;
         s_hook_exif_val_id = S5_HOOK_INVALID_ID;
+        s_exif_a405_armed  = 0u;
+        s_exif_a405_dst    = 0u;
         return 0;
     }
 
@@ -639,14 +642,11 @@ static void hz_uninstall_all_hooks(int fast_power_off) {
     s_pb3_installed   = 0u;
     __asm__ volatile("dsb sy" ::: "memory");
 
-    /* 关机路径严禁阻塞睡眠且保留 s_next_* 指针防他核尾调用空指针；
-     * 运行时关闭 / DevLink 热卸载先让出短时间片排空在途调用，再安全清空槽位 */
+    /* 关机路径严禁阻塞睡眠；运行时关闭 / DevLink 热卸载先让出短时间片排空在途调用。
+     * s_next_* 始终指向常驻原厂固件目标，刻意不在此处清零，彻底消除他核尾调用空指针窗口
+     * （下次 hook_bl 会覆写槽位，热卸载由 Core 静默完成后统一清零整段 .bss）。 */
     if (!fast_power_off) {
         if (s_sys && s_sys->yield_ms) s_sys->yield_ms(10u);
-        for (uint32_t i = 0u; i < HZ_EXTELE_BL_COUNT; ++i) s_next_ex_fn[i]   = 0;
-        for (uint32_t i = 0u; i < HZ_JPEG_BL_COUNT;   ++i) s_next_jpeg_fn[i] = 0;
-        s_next_exif_hdr = 0;
-        s_next_exif_val = 0;
         if (!s_deinited) s_hooks_quiesce = 0u;
         __asm__ volatile("dsb sy" ::: "memory");
     }
@@ -906,7 +906,7 @@ static void hz_hud_render(void *ctx, int32_t surf_w, int32_t surf_h) {
         eq_mm = ((f_x10 * q10) + 5120u) / 10240u;
     }
 
-    char line[48];
+    char line[64];
     uint32_t pos = 0u;
     line[0] = '\0';
     s5_str_append(line, &pos, sizeof(line), (s_mode == HZ_MODE_HYBRID) ? "HZ " : "CZ ");
@@ -985,7 +985,7 @@ static void hz_hud_render(void *ctx, int32_t surf_w, int32_t surf_h) {
 /* ========================= Luminol 中文菜单回调 ========================= */
 
 static int32_t hz_get_i32(void *ctx) {
-    return *(int32_t *)ctx;
+    return *(const volatile int32_t *)ctx;
 }
 
 static void hz_set_mode(void *ctx, int32_t v) {
@@ -1262,16 +1262,6 @@ static int hzoom_on_register(const S5PluginCtx *ctx) {
 
     (void)S5_UI_REG_TR(s_ui, k_hz_tr);
 
-    static const S5UiHudSpec hud_spec = {
-        .plugin_fourcc = FOURCC_HZOM,
-        .name          = "Hybrid Zoom HUD",
-        .refresh_ms    = 200u,
-        .ctx           = 0,
-        .on_render     = hz_hud_render,
-        .on_key        = 0,
-    };
-    s_hud_handle = s_ui->register_hud(&hud_spec);
-
     /* 单页 7 项双语菜单（1/1 零滚动；工作模式支持 S5_UI_FLAG_PERSIST 跨关机保留） */
     S5UiHandle l1 = s_ui->add_l1_tab("hz.tab", FOURCC_HZOM);
     if (l1 < 0) return -10;
@@ -1282,7 +1272,7 @@ static int hzoom_on_register(const S5PluginCtx *ctx) {
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
             .label = "hz.item_mode",
             .enum_labels = HZ_MODE_LABELS, .enum_count = HZ_MODE_COUNT,
-            .ctx = &s_mode, .get_val = hz_get_i32, .set_val = hz_set_mode,
+            .ctx = (void *)&s_mode, .get_val = hz_get_i32, .set_val = hz_set_mode,
         },
         {
             .plugin_fourcc = FOURCC_HZOM, .item_id = 2u, .kind = S5_UI_INT,
@@ -1290,7 +1280,7 @@ static int hzoom_on_register(const S5PluginCtx *ctx) {
             .label = "hz.item_ratio",
             .int_min = HZ_PCT_MIN, .int_max = HZ_PCT_MAX,
             .int_step = HZ_PCT_STEP, .int_fast_step = 25,
-            .ctx = &s_target_pct, .get_val = hz_get_i32, .set_val = hz_set_target_pct,
+            .ctx = (void *)&s_target_pct, .get_val = hz_get_i32, .set_val = hz_set_target_pct,
             .format_val = hz_fmt_target_pct,
         },
         {
@@ -1299,7 +1289,7 @@ static int hzoom_on_register(const S5PluginCtx *ctx) {
             .flags = S5_UI_FLAG_HIGHLIGHT_ON,
             .label = "hz.item_hotkey",
             .enum_labels = HZ_KEY_LABELS, .enum_count = HZ_KEY_COUNT,
-            .ctx = &s_hotkey_preset, .get_val = hz_get_hotkey_preset, .set_val = hz_set_hotkey_preset,
+            .ctx = (void *)&s_hotkey_preset, .get_val = hz_get_hotkey_preset, .set_val = hz_set_hotkey_preset,
             .format_val = hz_fmt_hotkey,
         },
         {
@@ -1307,19 +1297,20 @@ static int hzoom_on_register(const S5PluginCtx *ctx) {
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
             .label = "hz.item_crop",
             .enum_labels = HZ_CROP_LABELS, .enum_count = HZ_CROP_STYLE_COUNT,
-            .ctx = &s_crop_style, .get_val = hz_get_i32, .set_val = hz_set_crop_style,
+            .ctx = (void *)&s_crop_style, .get_val = hz_get_i32, .set_val = hz_set_crop_style,
         },
         {
-            .plugin_fourcc = FOURCC_HZOM, .item_id = 4u, .kind = S5_UI_TOGGLE,
+            /* v2.6 更换 item_id 4->9：语义从全局录像锁倍(默认ON)改为仅锁手动裁切模式(默认OFF)，避免旧 KV 误锁 */
+            .plugin_fourcc = FOURCC_HZOM, .item_id = 9u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
             .label = "hz.item_reclock",
-            .ctx = &s_rec_lock, .get_val = hz_get_i32, .set_val = hz_set_rec_lock,
+            .ctx = (void *)&s_rec_lock, .get_val = hz_get_i32, .set_val = hz_set_rec_lock,
         },
         {
             .plugin_fourcc = FOURCC_HZOM, .item_id = 5u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
             .label = "hz.item_hud",
-            .ctx = &s_hud_enable, .get_val = hz_get_i32, .set_val = hz_set_hud_enable,
+            .ctx = (void *)&s_hud_enable, .get_val = hz_get_i32, .set_val = hz_set_hud_enable,
         },
         {
             .plugin_fourcc = FOURCC_HZOM, .item_id = 6u, .kind = S5_UI_INFO,
@@ -1333,6 +1324,16 @@ static int hzoom_on_register(const S5PluginCtx *ctx) {
     for (uint32_t i = 0u; i < 7u; ++i) {
         if (s_ui->register_item(l1, &items[i]) < 0) return -11;
     }
+
+    static const S5UiHudSpec hud_spec = {
+        .plugin_fourcc = FOURCC_HZOM,
+        .name          = "Hybrid Zoom HUD",
+        .refresh_ms    = 200u,
+        .ctx           = 0,
+        .on_render     = hz_hud_render,
+        .on_key        = 0,
+    };
+    s_hud_handle = s_ui->register_hud(&hud_spec);
 
     hz_register_keys();
     hz_sync_hud_vis();
