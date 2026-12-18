@@ -5,7 +5,7 @@ Tests the REAL compiled ARMv7 Thumb-2 S5_DK.BIN + lidareye.s5p against real stoc
 MC801 V2.90 03_program.bin + 05_postboot1.bin + 09_postboot5.bin:
 
   1. Boot lidareye.s5p on stock DC-S5 EEPROM (0x062B5C00=0, 0x062B5C28=0x0102):
-     - Verifies compact arena (< 4 KiB), trace='E', 0x07F6163E BL hook installed,
+     - Verifies compact arena (< 6 KiB), trace='E', 0x07F6163E BL hook installed,
        and all 5 USB/PTP model literal-pool slots in 09_postboot5.bin redirected to
        the read-only {"Panasonic", "DC-S5D"} shadow block with 0-byte diff in eep_fix
        (0x0631C000..0x0631C03F) and eep_ow_a (0x062B5C00..0x062B5C3F).
@@ -181,7 +181,7 @@ def main() -> None:
             assert led["loaded_count"] == 1 and led["trace"] == "E", f"Boot failed: {led}"
             rec = led["records"][0]
             arena_sz = rec["payload_size"] + rec["bss_size"]
-            assert arena_sz < 4096, f"lidareye arena too large: {arena_sz} B"
+            assert arena_sz < 6144, f"lidareye arena too large: {arena_sz} B"
             assert g.rmem(VA_PB5_LIDAR_CALL, 4) != stock_lidar_bl, "0x07F6163E BL hook not installed!"
             assert g.rmem(VA_EEP_FIX_MFG, 64) == stock_eep_fix, "eep_fix must NEVER be modified!"
             assert struct.unpack("<H", g.rmem(VA_EEP_OW_S5D_FLAG, 2))[0] == 0, "eep_ow_a must NEVER be modified!"

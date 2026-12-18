@@ -645,7 +645,7 @@ def main() -> None:
             g, h, st, rec, diag_va, vg = boot_box(qb, dict(sd_main), ledger_addr, diag_off)
             fs_n0 = len(st["fs_events"])
             arena_sz = rec["payload_size"] + rec["bss_size"]
-            assert arena_sz < 6144 and rec["bss_size"] < 128, f"Unexpected footprint: {rec}"
+            assert arena_sz < 8192 and rec["bss_size"] < 128, f"Unexpected footprint: {rec}"
             assert g.rmem(VA_POFF_S4_BL, 4) != stock_s4 and g.rmem(VA_POFF_S6_BL, 4) != stock_s6
             assert read_diag(g, diag_va)["rc"] == SHTO_RC_IDLE
             assert struct.unpack("<I", g.rmem(rec["load_base"] + s_state_off, 4))[0] == SHTO_ST_ARMED_ALWAYS

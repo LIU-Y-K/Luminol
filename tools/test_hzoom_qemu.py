@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Panasonic LUMIX DC-S5 (MC801 V2.90) hzoom.s5p v2.5 (ABI v3 S5P3 · 8-BL 0-Inline)
-真实 Cortex-A7 QEMU 端到端全链路仿真验证脚本（14 大场景）
+Panasonic LUMIX DC-S5 (MC801 V2.90) hzoom.s5p v2.6 (ABI v3 S5P3 · 8-BL 0-Inline · i18n)
+真实 Cortex-A7 QEMU 端到端全链路仿真验证脚本（15 大场景）
 
 验证基于真实官方 V2.90 固件解包镜像（03_program.bin + 05_postboot1.bin + 07_postboot3.bin）
 与真实 ARMv7 Thumb-2 编译产物（S5_DK.BIN + lut17.s5p + hzoom.s5p），完整覆盖：
-  1. S5P3 ABI v3 头校验 + 与 lut17.s5p 共存加载、trace='Z'、开机默认关闭（0/8 变焦 Hook）
+  1. S5P3 ABI v3 头校验 + 与 lut17.s5p 共存加载、trace='Z'、无 KV 首次开机默认关闭（0/8 变焦 Hook）
   2. Luminol 大菜单 UI 切换至 Hybrid / Crop，验证 8/8 BL 即时激活、0 Inline Hook
   2B. 07_postboot3.bin S5_PB3_LOAD_MAGIC 未就绪门控与延迟加载自愈
   2C. 03_program.bin 原厂指令指纹失配 Fail-Closed 拒绝（0/8 Hook 写入）
@@ -13,10 +13,11 @@ Panasonic LUMIX DC-S5 (MC801 V2.90) hzoom.s5p v2.5 (ABI v3 S5P3 · 8-BL 0-Inline
   4. 全部 4 处 Ex.Tele BL 站点实测：LV 0x065C14B8 (Q16)、Box2 0x0653D744、Shared 0x06530488、AF 0x06525B0A
   5. 双 JPEG 描述符 0x067425A6 & 0x06743044 三对宽高同步 + 真实 PB3 EXIF 0xA405 35mm 等效焦距写入
   6. S5M2 Hybrid 混合变焦 1.00x..3.00x 全行程扫描（实机 24-105mm Path1 + 20-60mm Path3 + 边界保护）
-  7. 录像期间（0x0B3939D8=1）倍率锁定与停录恢复
-  8. 960x640 OpenVG 单页 7 项中文菜单渲染（0 GPU 泄漏，含实时焦距遥测行）
+  7. 录像期间（0x0B3939D8=1）Hybrid 全程实时变焦（广角起录->长焦 & 长焦起录->广角归1x）+ Crop 锁倍开关验证
+  8. 960x640 OpenVG 单页 7 项双语菜单渲染 + LiveView HUD 第二行避让（与 dualiso 58..88 零重叠）
   8B. 按下切换调倍态（s_dial_armed）+ 自定义快捷键重绑 + MENU/SET 一键秒回 1.00x
-  9. ABI v3 DevLink 热卸载（S5_DEINIT_UNLOAD -> S5_PLG_UNLOADED + Arena 清零 + 8/8 还原）+ 热重载
+  9. ABI v3 DevLink 热卸载（S5_DEINIT_UNLOAD -> S5_PLG_UNLOADED + Arena 清零 + 8/8 还原）+ 热重载自动恢复持久化模式
+  9B. 跨重启 KV 状态持久化（保存 HYBRID 模式 -> 全新冷启 QEMU -> 自动恢复 HYBRID & 8/8 BL 激活）
  10. 关机休眠（0x0644F9BE dram_sleep -> S5_DEINIT_POWER_OFF）全量无睡眠自动还原
  11. 6 插件全家桶同场极限共存 (lut17+v_patch+wfm+cinhud+dualiso+hzoom) + 关机全量还原
 """
@@ -499,19 +500,40 @@ def main() -> None:
                 assert (w0, h2, w4, h6, jrq) == (ew, eh, ew, eh, exp_q10)
             print("[PASS] Test 6 (4-Path Live Focal + 24-105mm Hybrid 1-3x Sweep): Path1 & Path3 OK!")
 
-            # Test 7: 录像期间锁定倍率 (0x0B3939D8 = 1)
+            # Test 7 (#144 Bug 2): 录像期间 Hybrid 实时跟随镜头变焦环 + Crop 录像锁倍可控
+            # 7A: 广角(24mm)起录 -> 拧至中焦(64.5mm) -> 拧至长焦(105mm)，Hybrid 必须实时裁切 (1.00x->2.00x->3.00x)
+            set_lens_state(g, 240, 24, 105, use_live_path=True)
+            assert run_single_bl_site(g, h, 0x06525B0A) == 1024
+            set_rec_state(g, 1)
             set_lens_state(g, 645, 24, 105, use_live_path=True)
-            assert run_single_bl_site(g, h, 0x06525B0A) == 2048
+            assert run_single_bl_site(g, h, 0x06525B0A) == 2048, "广角起录拧中焦 Hybrid 未生效!"
+            set_lens_state(g, 1050, 24, 105, use_live_path=True)
+            assert run_single_bl_site(g, h, 0x06525B0A) == 3072, "广角起录拧长焦 Hybrid 未生效!"
+            set_rec_state(g, 0)
+            # 7B: 长焦(105mm)起录 -> 回拧至广角(24mm)，必须完整退回 1.00x (1024)，绝不卡在裁切倍率!
+            set_lens_state(g, 1050, 24, 105, use_live_path=True)
+            assert run_single_bl_site(g, h, 0x06525B0A) == 3072
+            set_rec_state(g, 1)
+            set_lens_state(g, 240, 24, 105, use_live_path=True)
+            assert run_single_bl_site(g, h, 0x06525B0A) == 1024, "长焦起录回拧广角被卡死在裁切倍率!"
+            set_rec_state(g, 0)
+            # 7C: 手动开启「录像锁倍(裁切)」(Row 4) 后，Hybrid 依然实时随变焦环联动 (兼顾旧版 KV 升级!)
+            for _ in range(4):
+                send_tap(g, h, K_DOWN)  # Row 0 -> Row 4 (录像锁倍)
+            send_tap(g, h, K_CENTER)    # OFF(0) -> ON(1)
+            for _ in range(4):
+                send_tap(g, h, K_UP)    # 回到 Row 0 (工作模式)
+            set_lens_state(g, 240, 24, 105, use_live_path=True)
+            assert run_single_bl_site(g, h, 0x06525B0A) == 1024
             set_rec_state(g, 1)
             set_lens_state(g, 1050, 24, 105, use_live_path=True)
-            assert run_single_bl_site(g, h, 0x06525B0A) == 2048, "录像锁失效 (105mm)!"
+            assert run_single_bl_site(g, h, 0x06525B0A) == 3072, "开启录像锁倍后误锁了 Hybrid 模式!"
             set_lens_state(g, 240, 24, 105, use_live_path=True)
-            assert run_single_bl_site(g, h, 0x06525B0A) == 2048, "录像锁失效 (24mm)!"
+            assert run_single_bl_site(g, h, 0x06525B0A) == 1024, "开启录像锁倍后 Hybrid 回拧广角失效!"
             set_rec_state(g, 0)
-            assert run_single_bl_site(g, h, 0x06525B0A) == 1024, "停录后未恢复!"
-            print("[PASS] Test 7 (Recording Lock @ 0x0B3939D8): locked at 2048 (2.00x), resumed 1024 on STOP")
+            print("[PASS] Test 7 (Video Recording Hybrid Live Zoom + Crop Rec-Lock): wide<->tele 1.00x<->3.00x live OK!")
 
-            # Test 8: 960x640 OpenVG 单页 7 项中文菜单渲染（0 GPU 泄漏）
+            # Test 8: 960x640 OpenVG 单页 7 项双语菜单渲染（0 GPU 泄漏）+ HUD 第二行零重叠校验 (#144 Bug 3)
             set_lens_state(g, 645, 24, 105, use_live_path=True)
             vg_pre = _canvas.snapshot_vg_state()
             vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
@@ -519,14 +541,10 @@ def main() -> None:
             non_black_px = int(np.sum(np.max(_canvas.fb[:, :, :3], axis=2) > 0.1))
             assert non_black_px > 20000, f"菜单渲染像素过少: {non_black_px}"
             _canvas.save_png(td_path / "hzoom_menu_qemu.png")
-            print(f"[PASS] Test 8 (Single-Page 7-Item Chinese OpenVG Menu + Live Telemetry): px={non_black_px}, 0 VG leaks")
 
-            # Test 8B: 按下切换调倍态 + 自定义快捷键重绑 + MENU/SET 一键秒回 1.00x
-            send_tap(g, h, K_CENTER)  # Row 0: HYBRID(1) -> CROP(2) (300%)
-            assert run_single_bl_site(g, h, 0x06525B0A) == 3072
-            press_key(g, h, K_DELETE)  # 关闭菜单回到 LiveView
+            # 关闭菜单 -> 触发 LiveView HUD 渲染 -> 验证 hzoom 角标落在 y=96..126，完全避开 dualiso y=58..88!
+            press_key(g, h, K_DELETE)
             inject_live_pkt(g, h, 0, 0)
-
             g.wmem(0x08A9288C, struct.pack("<H", 0x1001))
             g.wmem(0x08A928B4, struct.pack("<I", 1))
             g.wmem(0x08AA0F96, b"\x01")
@@ -534,6 +552,24 @@ def main() -> None:
             g.wmem(0x08AA1110, struct.pack("<I", 1))
             g.wmem(0x08AA1120, struct.pack("<I", 0))
             g.wmem(0x08AA0CA7, b"\x01")
+            _canvas.fb[:, :, :] = 0.0
+            vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
+            dualiso_row_px = int(np.sum(np.max(_canvas.fb[58:89, 700:960, :3], axis=2) > 0.02))
+            hzoom_row_px = int(np.sum(np.max(_canvas.fb[95:128, 700:960, :3], axis=2) > 0.02))
+            assert dualiso_row_px == 0, f"hzoom HUD 与 dualiso (y=58..88) 重叠! px={dualiso_row_px}"
+            assert hzoom_row_px > 400, f"hzoom HUD 未绘制于第二行 (y=96..126)! px={hzoom_row_px}"
+            print(f"[PASS] Test 8 (Menu + HUD Row-2 DualISO Avoidance): menu_px={non_black_px}, dualiso_zone=0, row2_px={hzoom_row_px}")
+
+            # 留存关闭菜单自动落盘的 HYBRID 持久化配置快照（供 Test 9B 冷启重启验证!）
+            persisted_cfg_hybrid = dict(sd_a)
+
+            # 重新打开菜单切至 CROP(2) 进行 Test 8B 拨轮调倍/锁倍/快捷键/一键回1x测试
+            vq.run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
+            press_key(g, h, 0)
+            send_tap(g, h, K_CENTER)  # Row 0: HYBRID(1) -> CROP(2) (300%)
+            assert run_single_bl_site(g, h, 0x06525B0A) == 3072
+            press_key(g, h, K_DELETE)  # 关闭菜单回到 LiveView (持久化 CROP)
+            inject_live_pkt(g, h, 0, 0)
 
             inject_live_pkt(g, h, b0_trig=0, b1_trig=0x04)
             assert run_single_bl_site(g, h, 0x06525B0A) == 3072, "未进入调倍态时误拦截了后拨轮!"
@@ -594,7 +630,7 @@ def main() -> None:
             assert_all_hooks_stock(g, prog_bytes, "Hot-Unload deinit", pb3_bytes)
             assert run_single_bl_site(g, h, 0x06525B0A) == 1024
 
-            # 热重载回验证
+            # 热重载回验证（因关闭菜单已将 CROP 模式持久化到 KV，热重载自动恢复 8/8 BL 激活）
             stage_va = 0x071C0000
             g.wmem(stage_va, hzoom_bytes)
             _, rc_rl = vq.run_thumb(
@@ -602,8 +638,34 @@ def main() -> None:
                 r0=name_va, r1=stage_va, r2=len(hzoom_bytes), r3=0, lr=RET_TRAP,
             )
             assert rc_rl == 0, f"hot_load 失败: rc={rc_rl}"
-            assert_all_hooks_stock(g, prog_bytes, "Post Hot-Reload Boot OFF", pb3_bytes)
-            print("[PASS] Test 9 (ABI v3 Hot-Unload + Arena Zero + Hot-Reload): rc=0, 8/8 restored & reloaded OK!")
+            assert_all_bl_active(g, prog_bytes, "Post Hot-Reload Persisted CROP", pb3_bytes)
+            print("[PASS] Test 9 (ABI v3 Hot-Unload + Arena Zero + Hot-Reload Persist): rc=0, 8/8 restored & re-armed OK!")
+
+        # ==================================================================
+        # Run A2 (Test 9B, #144 Bug 1): 跨关机冷启 KV 持久化恢复 HYBRID 模式
+        # ==================================================================
+        assert any("S5_UD_" in k.upper() for k in persisted_cfg_hybrid), (
+            f"关闭菜单后未生成 KV 持久化文件: {list(persisted_cfg_hybrid.keys())}"
+        )
+        with vq.QemuBox(qemu_bin, "3G", loads, td_path / "run_hzoom_persist_reboot") as qb:
+            g = qb.gdb
+            g.wmem(RET_TRAP, b"\x00\xbf\x00\xbf")
+            g.wmem(0x064C3CDE, bytes.fromhex("0120bde8f081"))
+            g.bp(RET_TRAP)
+            vq.enable_normal_mmu(g, trap=RET_TRAP)
+            vg = vq.OpenVGCanvas(960, 640)
+            h, _counts, _canvas = vq.make_hle(persisted_cfg_hybrid, vg)
+            for a in list(h) + [0x064759CA, 0x06642F60, 0x0685942E]:
+                g.bp(a)
+            set_lens_state(g, 1050, 24, 105, use_live_path=True)
+            set_rec_state(g, 0)
+            g.wmem(0x0A003000, struct.pack("<II", 3, 1))
+            vq.run_thumb(g, 0x064759C6, 0x0A002FF0, {0x064759CA}, h, r0=0x0A003000)
+            assert_all_bl_active(g, prog_bytes, "Cold-Reboot Persisted HYBRID", pb3_bytes)
+            assert run_single_bl_site(g, h, 0x06525B0A) == 3072, "冷启后 HYBRID 3.00x 未自动恢复!"
+            ui_st_r = vq.read_ui_state(g, ui_state_addr)
+            assert ui_st_r.get("cfg_dirty", 0) == 0, f"冷启持久化回放误置 cfg_dirty: {ui_st_r}"
+            print("[PASS] Test 9B (Cold-Reboot Mode Persistence): HYBRID + 3.00x + 8/8 BL auto-restored, dirty=0!")
 
         # ==================================================================
         # Run B: PB3 延迟加载自愈 + 指纹失配 Fail-Closed + 关机休眠 (S5_DEINIT_POWER_OFF)
@@ -700,7 +762,7 @@ def main() -> None:
             assert g.rmem(VA_POWER_OFF, 4) == stock_power_off
             print(f"[PASS] Test 11 (6-Plugin Full Stack Coexistence): loaded=6, trace='{led6['trace']}', clean restore OK")
 
-    print(f"\n[DONE] ALL 14/14 hzoom.s5p v2.5 ABI v3 CORTEX-A7 QEMU E2E TESTS PASSED in {time.perf_counter() - t0:.2f}s!")
+    print(f"\n[DONE] ALL 15/15 hzoom.s5p v2.6 ABI v3 CORTEX-A7 QEMU E2E TESTS PASSED in {time.perf_counter() - t0:.2f}s!")
 
 
 if __name__ == "__main__":

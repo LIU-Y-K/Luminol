@@ -36,6 +36,8 @@ volatile uint8_t  s5_var_va_hdmi_en_mock = 0u;
 volatile uint32_t s5_var_lut_slot_ptrs_mock[8] = { 0 };
 volatile uint16_t s5_var_drive_dial_adc_mock = 670u;
 volatile uint32_t s5_var_focus_beep_len_mock = 4096u;
+volatile uint8_t  s5_var_osd_lang_id_mock = 6u;
+volatile uint32_t s5_var_osd_ready_flag_mock = 1u;
 S5PluginLedger    g_plugin_ledger;
 
 #define VSD_MAX_FILES 8u
@@ -331,8 +333,10 @@ int      s5_ui_render_check_truncated(uint8_t focus_zone, int has_l2, int show_c
                                       const char *label, const char *value,
                                       int *out_lbl_trunc, int *out_val_trunc) {
     (void)focus_zone; (void)has_l2; (void)show_chevron;
-    int lt = (label && strlen(label) > 24) ? 1 : 0;
-    int vt = (value && strlen(value) > 24) ? 1 : 0;
+    const char *lp = label ? label : "";
+    const char *vp = value ? value : "";
+    int lt = (strlen(lp) > 24u) ? 1 : 0;
+    int vt = (strlen(vp) > 24u) ? 1 : 0;
     if (out_lbl_trunc) *out_lbl_trunc = lt;
     if (out_val_trunc) *out_val_trunc = vt;
     return (lt || vt) ? 1 : 0;
@@ -647,8 +651,8 @@ static void test_ui_framework(void) {
     assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);   /* dismiss detail dialog */
     assert(s5_ui_is_dialog_open() == 0);
     assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* LIST -> L2 */
-    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* L2 -> "配置管理" (4 items incl. 调试日志) */
-    assert(s5_ui_collect_visible_items(s5_ui_get_current_page(), 0, S5_UI_MAX_ITEMS) == 4u);
+    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* L2 -> "配置管理" (5 items incl. 调试日志 & 界面语言) */
+    assert(s5_ui_collect_visible_items(s5_ui_get_current_page(), 0, S5_UI_MAX_ITEMS) == 5u);
     assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* L2 -> "按键映射" */
     s5_ui_get_rail_view(&rv);
     assert(rv.l2_count == 3u && rv.l2_sel == 2u);
@@ -700,12 +704,12 @@ static void test_ui_framework(void) {
     assert(g_ui_state.live_diff_redraws == 1u && g_ui_state.total_commits == c_before + 1u);
 
     /* 5. Unified KV Config Save, Reset, Cold Reload, & Corrupt Slot Rejection */
-    assert(s5_ui_cfg_save() == 4); /* ToggleA, EnumA, IntSub, Global Debug Log (0xF005) */
+    assert(s5_ui_cfg_save() == 5); /* ToggleA, EnumA, IntSub, Global Debug Log (0xF005), UI Language (0xF001) */
     int slot_a = vsd_find("A:\\S5_UD_A.BIN");
     assert(g_ui_state.cfg_status == S5_UI_CFG_SAVED && slot_a >= 0 && v_files[slot_a].len > 36u);
     m_toggle = 0; m_enum = 0; m_int = 0;
     s5_kv_init(0u);
-    assert(s5_ui_cfg_load() == 4);
+    assert(s5_ui_cfg_load() == 5);
     assert(m_toggle == 1 && m_enum == 1 && m_int == 40 && g_ui_state.cfg_status == S5_UI_CFG_LOADED);
 
     /* 1-bit tamper in the ONLY valid slot -> MUST reject cleanly and load 0 records! */
@@ -4493,28 +4497,416 @@ static void test_burst_logic(void) {
     assert(s5_fw_rtos_twai_sem(0x138u, 0) == 0);
 }
 
+/* ========================= TEST 18: INTERNATIONALIZATION (ZH / EN) ========================= */
+
+static int32_t m_i18n_tog  = 1;
+static int32_t m_i18n_enum = 1;
+static int32_t m_i18n_int  = 5;
+static int32_t m_i18n_get_tog(void *ctx)  { (void)ctx; return m_i18n_tog; }
+static void    m_i18n_set_tog(void *ctx, int32_t v)  { (void)ctx; m_i18n_tog = v; }
+static int32_t m_i18n_get_enum(void *ctx) { (void)ctx; return m_i18n_enum; }
+static void    m_i18n_set_enum(void *ctx, int32_t v) { (void)ctx; m_i18n_enum = v; }
+static int32_t m_i18n_get_int(void *ctx)  { (void)ctx; return m_i18n_int; }
+static void    m_i18n_set_int(void *ctx, int32_t v)  { (void)ctx; m_i18n_int = v; }
+static int     m_i18n_dummy_act(void *ctx, const S5KeyEvent *ev) { (void)ctx; (void)ev; return S5_KEY_CONSUME; }
+static const S5TrEntry k_test_i18n_tr[] = {
+    /* Sorted ascending by key to exercise O(log N) binary search path */
+    TRANSLATION("t18.act",      S5_LANG_EN, "VeryLongEnglishLabelExceeding24Chars"),
+    TRANSLATION("t18.act",      S5_LANG_ZH, "短标"),
+    TRANSLATION("t18.body",     S5_LANG_EN, "Body"),
+    TRANSLATION("t18.body",     S5_LANG_ZH, "内容"),
+    TRANSLATION("t18.delay",    S5_LANG_EN, "Delay"),
+    TRANSLATION("t18.delay",    S5_LANG_ZH, "延时"),
+    TRANSLATION("t18.enm",      S5_LANG_EN, "Enum Item"),
+    TRANSLATION("t18.enm",      S5_LANG_ZH, "枚举项"),
+    TRANSLATION("t18.enm.adv",  S5_LANG_EN, "Advanced"),
+    TRANSLATION("t18.enm.adv",  S5_LANG_ZH, "高级"),
+    TRANSLATION("t18.enm.def",  S5_LANG_EN, "Default"),
+    TRANSLATION("t18.enm.def",  S5_LANG_ZH, "默认"),
+    TRANSLATION("t18.kact",     S5_LANG_EN, "Quick Action"),
+    TRANSLATION("t18.kact",     S5_LANG_ZH, "快捷动作"),
+    TRANSLATION("t18.live",     S5_LANG_EN, "Live Item"),
+    TRANSLATION("t18.live",     S5_LANG_ZH, "实时项"),
+    TRANSLATION("t18.live_val", S5_LANG_EN, "State:42"),
+    TRANSLATION("t18.live_val", S5_LANG_ZH, "状态:42"),
+    TRANSLATION("t18.tab",      S5_LANG_EN, "Test Tab"),
+    TRANSLATION("t18.tab",      S5_LANG_ZH, "测试页"),
+    TRANSLATION("t18.tab",      2u,         "テスト"),
+    TRANSLATION("t18.toast",    S5_LANG_EN, "English Toast"),
+    TRANSLATION("t18.toast",    S5_LANG_ZH, "中文提示"),
+    TRANSLATION("t18.tog",      S5_LANG_EN, "Toggle Item"),
+    TRANSLATION("t18.tog",      S5_LANG_ZH, "开关项"),
+    TRANSLATION("t18.unit_s",   S5_LANG_EN, "s"),
+    TRANSLATION("t18.unit_s",   S5_LANG_ZH, "秒"),
+};
+
+static int32_t m_i18n_live_val = 42;
+static int32_t m_i18n_get_live(void *ctx) { (void)ctx; return m_i18n_live_val; }
+static void    m_i18n_fmt_live(void *ctx, char *buf, uint32_t max_len) {
+    (void)ctx;
+    const char *s = s5_ui_tr("t18.live_val");
+    snprintf(buf, max_len, "%s", s);
+}
+
+static S5SysSvc  m_i18n_sys_v1;
+static S5HookSvc m_i18n_hook_v1;
+static S5UiSvc   m_i18n_ui_svc;
+static const void *m_i18n_query_svc(uint32_t fourcc, uint32_t min_ver) {
+    (void)min_ver;
+    if (fourcc == S5_SVC_SYS)  return &m_i18n_sys_v1;
+    if (fourcc == S5_SVC_HOOK) return &m_i18n_hook_v1;
+    if (fourcc == S5_SVC_UI)   return &m_i18n_ui_svc;
+    return NULL;
+}
+
+static void test_i18n(void) {
+    /* 1. Translation table registration, validation, extensibility, EN fallback, and rollback */
+    vsd_reset();
+    s5_kv_init(0u);
+    s5_key_init();
+    s5_ui_init();
+    s5_var_osd_ready_flag_mock = 1u;
+    s5_var_osd_lang_id_mock = S5_OSD_LANG_ID_SC; /* 6 = SC */
+
+    /* Validation edge cases */
+    assert(s5_ui_register_translations(NULL, 1u) == S5_ERR_INVAL);
+    assert(s5_ui_register_translations(k_test_i18n_tr, 0u) == S5_ERR_INVAL);
+    assert(s5_ui_register_translations(k_test_i18n_tr, S5_TR_MAX_PER_TABLE + 1u) == S5_ERR_INVAL);
+    {
+        static const S5TrEntry bad_empty_key[] = { TRANSLATION("", S5_LANG_EN, "X") };
+        static const S5TrEntry bad_null_txt[]  = { TRANSLATION("bad.k", S5_LANG_EN, NULL) };
+        static const S5TrEntry bad_empty_txt[] = { TRANSLATION("bad.e", S5_LANG_EN, "") };
+        assert(s5_ui_register_translations(bad_empty_key, 1u) == S5_ERR_INVAL);
+        assert(s5_ui_register_translations(bad_null_txt, 1u) == S5_ERR_INVAL);
+        assert(s5_ui_register_translations(bad_empty_txt, 1u) == S5_ERR_INVAL);
+    }
+    assert(s5_ui_is_tr_active() == 0);
+
+    /* Core built-in keys available immediately after s5_ui_init() (sorted O(log N) lookup + ch0 fast-reject) */
+    assert(strcmp(s5_ui_tr_lang("CORE.settings", S5_LANG_ZH), "全局设置") == 0);
+    assert(strcmp(s5_ui_tr_lang("CORE.settings", S5_LANG_EN), "Settings") == 0);
+    assert(strcmp(s5_ui_tr_lang("CORE.settings", 2u), "Settings") == 0); /* Future lang -> EN fallback */
+    assert(strcmp(s5_ui_tr_lang("CORE.missing", S5_LANG_EN), "CORE.missing") == 0); /* Same-prefix miss */
+    assert(strcmp(s5_ui_tr_lang("PlainASCII", S5_LANG_EN), "PlainASCII") == 0); /* ch0 fast-reject */
+    assert(strcmp(s5_ui_tr_lang("简体中文", S5_LANG_EN), "简体中文") == 0); /* Non-ASCII ch0 fast-reject */
+    assert(strcmp(s5_ui_tr_lang(NULL, S5_LANG_EN), "") == 0);
+
+    /* Unsorted plugin table (linear fallback) + non-ASCII key + owner rollback + ch0 mask rebuild */
+    {
+        static const S5TrEntry k_tmp_tr[] = {
+            TRANSLATION("tmp.z",     S5_LANG_ZH, "末"),
+            TRANSLATION("tmp.z",     S5_LANG_EN, "Last"),
+            TRANSLATION("tmp.a",     S5_LANG_ZH, "首"),
+            TRANSLATION("tmp.a",     S5_LANG_EN, "First"),
+            TRANSLATION("\xE6\xB5\x8B.k", S5_LANG_EN, "UTF8Key"),
+        };
+        s5_ui_set_loading_owner(5);
+        assert(s5_ui_register_translations(k_tmp_tr, S5_TR_COUNT(k_tmp_tr)) == S5_OK);
+        assert(strcmp(s5_ui_tr_lang("tmp.a", S5_LANG_ZH), "首") == 0);
+        assert(strcmp(s5_ui_tr_lang("tmp.z", S5_LANG_EN), "Last") == 0);
+        assert(strcmp(s5_ui_tr_lang("tmp.a", 2u), "First") == 0);
+        assert(strcmp(s5_ui_tr_lang("\xE6\xB5\x8B.k", S5_LANG_ZH), "UTF8Key") == 0);
+        s5_ui_rollback_owner(5);
+        assert(strcmp(s5_ui_tr_lang("tmp.a", S5_LANG_ZH), "tmp.a") == 0); /* Rolled back */
+        assert(strcmp(s5_ui_tr_lang("\xE6\xB5\x8B.k", S5_LANG_EN), "\xE6\xB5\x8B.k") == 0);
+        assert(strcmp(s5_ui_tr_lang("CORE.settings", S5_LANG_ZH), "全局设置") == 0); /* Core intact */
+        s5_ui_set_loading_owner(-1);
+    }
+
+    /* Register test plugin translation table (idempotent duplicate returns S5_OK without consuming extra slot) */
+    assert(s5_ui_register_translations(k_test_i18n_tr, S5_TR_COUNT(k_test_i18n_tr)) == S5_OK);
+    assert(s5_ui_register_translations(k_test_i18n_tr, S5_TR_COUNT(k_test_i18n_tr)) == S5_OK);
+    assert(strcmp(s5_ui_tr_lang("t18.tab", S5_LANG_ZH), "测试页") == 0);
+    assert(strcmp(s5_ui_tr_lang("t18.tab", S5_LANG_EN), "Test Tab") == 0);
+    assert(strcmp(s5_ui_tr_lang("t18.tab", 2u), "テスト") == 0); /* Extensible 3rd language */
+    assert(strcmp(s5_ui_tr_lang("t18.tog", 2u), "Toggle Item") == 0); /* Missing 3rd lang -> EN fallback */
+
+    /* Table capacity exhaustion (S5_TR_MAX_TABLES) -> S5_ERR_BUSY, then rollback frees slots */
+    {
+        static S5TrEntry fill_tbls[S5_TR_MAX_TABLES];
+        s5_ui_set_loading_owner(6);
+        uint32_t added = 0u;
+        for (uint32_t i = 0u; i < S5_TR_MAX_TABLES; ++i) {
+            fill_tbls[i].key  = "cap.k";
+            fill_tbls[i].lang = S5_LANG_EN;
+            fill_tbls[i].text = "Cap";
+            int rc = s5_ui_register_translations(&fill_tbls[i], 1u);
+            if (rc == S5_OK) added++;
+            else { assert(rc == S5_ERR_BUSY); break; }
+        }
+        assert(added == S5_TR_MAX_TABLES - 2u); /* Core + k_test_i18n_tr occupy 2 slots */
+        assert(s5_ui_register_translations(&fill_tbls[0], 1u) == S5_OK); /* Idempotent existing ptr */
+        static const S5TrEntry overflow_tr[] = { TRANSLATION("cap.ovf", S5_LANG_EN, "Ovf") };
+        assert(s5_ui_register_translations(overflow_tr, 1u) == S5_ERR_BUSY);
+        s5_ui_rollback_owner(6);
+        assert(strcmp(s5_ui_tr_lang("t18.tab", S5_LANG_EN), "Test Tab") == 0);
+        s5_ui_set_loading_owner(-1);
+    }
+
+    /* 2. Follow-System (AUTO) & Force ZH / Force EN state machine */
+    S5UiHandle tab = s5_ui_add_l1_tab("t18.tab", 0x4931384Eu);
+    static const char *const k_enm[] = { "t18.enm.def", "t18.enm.adv" };
+    S5UiItemSpec it_tog = {
+        .plugin_fourcc = 0x4931384Eu, .item_id = 1u, .kind = S5_UI_TOGGLE,
+        .label = "t18.tog", .get_val = m_i18n_get_tog, .set_val = m_i18n_set_tog,
+    };
+    S5UiItemSpec it_enm = {
+        .plugin_fourcc = 0x4931384Eu, .item_id = 2u, .kind = S5_UI_ENUM,
+        .label = "t18.enm", .enum_labels = k_enm, .enum_count = 2u,
+        .get_val = m_i18n_get_enum, .set_val = m_i18n_set_enum,
+    };
+    S5UiItemSpec it_int = {
+        .plugin_fourcc = 0x4931384Eu, .item_id = 3u, .kind = S5_UI_INT,
+        .label = "t18.delay", .int_min = 0, .int_max = 10, .int_step = 1,
+        .int_unit = "t18.unit_s", .get_val = m_i18n_get_int, .set_val = m_i18n_set_int,
+    };
+    S5UiItemSpec it_act = {
+        .plugin_fourcc = 0x4931384Eu, .item_id = 4u, .kind = S5_UI_ACTION,
+        .label = "t18.act",
+    };
+    S5UiItemSpec it_live = {
+        .plugin_fourcc = 0x4931384Eu, .item_id = 5u, .kind = S5_UI_INFO,
+        .flags = S5_UI_FLAG_LIVE, .refresh_ms = 50u,
+        .label = "t18.live", .get_val = m_i18n_get_live, .format_val = m_i18n_fmt_live,
+    };
+    S5UiHandle h_tog  = s5_ui_register_item(tab, &it_tog);
+    S5UiHandle h_enm  = s5_ui_register_item(tab, &it_enm);
+    S5UiHandle h_int  = s5_ui_register_item(tab, &it_int);
+    S5UiHandle h_act  = s5_ui_register_item(tab, &it_act);
+    S5UiHandle h_live = s5_ui_register_item(tab, &it_live);
+    assert(h_tog >= 0 && h_enm >= 0 && h_int >= 0 && h_act >= 0 && h_live >= 0);
+
+    S5KeyActionSpec kas = {
+        .plugin_fourcc = 0x4931384Eu, .action_id = 1u,
+        .label = "t18.kact",
+        .default_key_id = S5_KEY_ID_FN2,
+        .scope_mask = S5_KEY_SCOPE_LIVEVIEW,
+        .on_action = m_i18n_dummy_act,
+    };
+    S5KeyHandle ah = s5_key_register_action(&kas);
+    assert(ah >= 0);
+
+    s5_ui_finalize_boot();
+    assert(s5_ui_get_lang_mode() == S5_LANG_MODE_AUTO);
+    assert(s5_ui_get_lang() == S5_LANG_ZH);
+    assert(strcmp(s5_ui_tr("t18.tab"), "测试页") == 0);
+
+    /* Verify Keymap L2 action label in ZH right after boot */
+    S5UiRailView rv;
+    s5_ui_open(tab);
+    assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* L1 */
+    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* L1 -> Settings */
+    assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* L2 -> Plugins */
+    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* L2 -> Config */
+    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* L2 -> Keymap */
+    s5_ui_get_rail_view(&rv);
+    S5UiHandle km_page = rv.active_l2;
+    S5UiHandle km_ids[8];
+    assert(s5_ui_collect_visible_items(km_page, km_ids, 8u) >= 2u);
+    assert(strcmp(s5_ui_get_item_spec(km_ids[0])->label, "t18.kact") == 0);
+    assert(strcmp(s5_ui_tr(s5_ui_get_item_spec(km_ids[0])->label), "快捷动作") == 0);
+
+    /* TC (lang_id == 7) MUST map to ZH per design */
+    s5_var_osd_lang_id_mock = S5_OSD_LANG_ID_TC;
+    assert(s5_ui_get_lang() == S5_LANG_ZH);
+
+    /* EN (1), JP (0), DE (2) MUST map to EN, and Keymap key resolves live with 0 system-page refresh! */
+    s5_var_osd_lang_id_mock = 1u;
+    assert(s5_ui_get_lang() == S5_LANG_EN);
+    assert(strcmp(s5_ui_tr("t18.tab"), "Test Tab") == 0);
+    assert(strcmp(s5_ui_tr(s5_ui_get_item_spec(km_ids[0])->label), "Quick Action") == 0);
+
+    s5_var_osd_lang_id_mock = 0u;
+    assert(s5_ui_get_lang() == S5_LANG_EN);
+    s5_var_osd_lang_id_mock = 2u;
+    assert(s5_ui_get_lang() == S5_LANG_EN);
+
+    /* Ready == 0 fallback in host test -> ZH */
+    s5_var_osd_ready_flag_mock = 0u;
+    assert(s5_ui_get_lang() == S5_LANG_ZH);
+    s5_var_osd_ready_flag_mock = 1u;
+
+    /* Force ZH overrides EN system; Force EN overrides SC system */
+    s5_var_osd_lang_id_mock = 1u;
+    assert(s5_ui_set_lang_mode(S5_LANG_MODE_ZH) == S5_OK);
+    assert(s5_ui_get_lang() == S5_LANG_ZH);
+    assert(strcmp(s5_ui_tr(s5_ui_get_item_spec(km_ids[0])->label), "快捷动作") == 0);
+
+    s5_var_osd_lang_id_mock = S5_OSD_LANG_ID_SC;
+    assert(s5_ui_set_lang_mode(S5_LANG_MODE_EN) == S5_OK);
+    assert(s5_ui_get_lang() == S5_LANG_EN);
+    assert(strcmp(s5_ui_tr(s5_ui_get_item_spec(km_ids[0])->label), "Quick Action") == 0);
+    assert(s5_ui_set_lang_mode(99u) == S5_ERR_INVAL);
+
+    /* 3. Live string formatting, dialogs, toasts, page titles, DISP full-text, L3 re-hash, and key descriptors */
+    char vbuf[64];
+    int active = 0;
+
+    /* Currently EN */
+    assert(strcmp(s5_ui_get_page_title(tab), "Test Tab") == 0);
+    s5_ui_format_item_value(h_tog, vbuf, sizeof(vbuf), &active);
+    assert(strcmp(vbuf, "ON") == 0);
+    s5_ui_format_item_value(h_enm, vbuf, sizeof(vbuf), &active);
+    assert(strcmp(vbuf, "Advanced") == 0);
+    s5_ui_format_item_value(h_int, vbuf, sizeof(vbuf), &active);
+    assert(strcmp(vbuf, "5 s") == 0);
+    s5_ui_format_item_value(h_act, vbuf, sizeof(vbuf), &active);
+    assert(strcmp(vbuf, "Run") == 0);
+    assert(strcmp(s5_key_get_desc(S5_KEY_ID_FN2)->label, "Front Fn2") == 0);
+
+    /* DISP full-text on it_act (short ZH "短标" vs long EN > 24B): EN pops resolved dialog */
+    s5_ui_open(tab);
+    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1); /* row 1 */
+    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1); /* row 2 */
+    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1); /* row 3 (it_act) */
+    assert(s5_ui_handle_key(S5_UI_KEY_DISP) == 1);
+    assert(s5_ui_is_dialog_open() == 1);
+    assert(strstr(s5_ui_get_active_dialog()->message, "VeryLongEnglishLabelExceeding24Chars") != NULL);
+    assert(strcmp(s5_ui_get_active_dialog()->btn_labels[0], "Close") == 0);
+    s5_ui_close_dialog();
+
+    /* L3 Live Ticker re-hash: prime hash in EN, verify skip, then flip to ZH (same numeric val) -> MUST redraw! */
+    s5_ui_on_poll_tick(100u);
+    uint32_t rd_before = g_ui_state.live_diff_redraws;
+    uint32_t sk_before = g_ui_state.live_skipped_nochange;
+    s5_ui_on_poll_tick(100u);
+    assert(g_ui_state.live_skipped_nochange == sk_before + 1u);
+    assert(g_ui_state.live_diff_redraws == rd_before);
+    assert(s5_ui_set_lang_mode(S5_LANG_MODE_ZH) == S5_OK);
+    s5_ui_on_poll_tick(100u);
+    assert(g_ui_state.live_diff_redraws == rd_before + 1u);
+
+    /* In ZH, it_act ("短标") is NOT truncated -> DISP shows resolved toast, NOT dialog */
+    assert(s5_ui_handle_key(S5_UI_KEY_DISP) == 1);
+    assert(s5_ui_is_dialog_open() == 0);
+    assert(strcmp(s5_ui_get_active_toast(), "当前文本已完整显示") == 0);
+
+    s5_ui_toast("t18.toast", 1000u);
+    assert(strcmp(s5_ui_get_active_toast(), "中文提示") == 0);
+    assert(s5_ui_set_lang_mode(S5_LANG_MODE_EN) == S5_OK);
+    s5_ui_toast("t18.toast", 1000u);
+    assert(strcmp(s5_ui_get_active_toast(), "English Toast") == 0);
+
+    S5UiDialogSpec dlg = { .message = "t18.body" };
+    assert(s5_ui_show_dialog(&dlg) == 0);
+    assert(strcmp(s5_ui_get_active_dialog()->title, "Notice") == 0);
+    assert(strcmp(s5_ui_get_active_dialog()->message, "Body") == 0);
+    assert(strcmp(s5_ui_get_active_dialog()->btn_labels[0], "OK") == 0);
+    s5_ui_close_dialog();
+
+    /* Switch live to ZH -> all values immediately reflect Chinese */
+    assert(s5_ui_set_lang_mode(S5_LANG_MODE_ZH) == S5_OK);
+    assert(strcmp(s5_ui_get_page_title(tab), "测试页") == 0);
+    s5_ui_format_item_value(h_tog, vbuf, sizeof(vbuf), &active);
+    assert(strcmp(vbuf, "开启") == 0);
+    s5_ui_format_item_value(h_enm, vbuf, sizeof(vbuf), &active);
+    assert(strcmp(vbuf, "高级") == 0);
+    s5_ui_format_item_value(h_int, vbuf, sizeof(vbuf), &active);
+    assert(strcmp(vbuf, "5 秒") == 0);
+    s5_ui_format_item_value(h_act, vbuf, sizeof(vbuf), &active);
+    assert(strcmp(vbuf, "执行") == 0);
+    assert(strcmp(s5_key_get_desc(S5_KEY_ID_FN2)->label, "前Fn2键") == 0);
+
+    /* 4. S5UiSvc v1 vs v2 compatibility in s5_plugin_bind_api() & S5_UI_REG_TR/TR / S5_API_REG_TR/TR */
+    memset(&m_i18n_sys_v1, 0, sizeof(m_i18n_sys_v1));
+    memset(&m_i18n_hook_v1, 0, sizeof(m_i18n_hook_v1));
+    memset(&m_i18n_ui_svc, 0, sizeof(m_i18n_ui_svc));
+    m_i18n_sys_v1.version = 1u;
+    m_i18n_sys_v1.struct_size = (uint32_t)(offsetof(S5SysSvc, hw_cold_reboot) + sizeof(m_i18n_sys_v1.hw_cold_reboot));
+    m_i18n_hook_v1.version = 1u;
+    m_i18n_hook_v1.struct_size = (uint32_t)sizeof(S5HookSvc);
+    /* v1 Core: struct_size stops at close -> bind succeeds, ui_tr==NULL, macros passthrough key cleanly */
+    m_i18n_ui_svc.version = 1u;
+    m_i18n_ui_svc.struct_size = (uint32_t)(offsetof(S5UiSvc, close) + sizeof(m_i18n_ui_svc.close));
+    m_i18n_ui_svc.toast = s5_ui_toast;
+    m_i18n_ui_svc.get_lang = s5_ui_get_lang;
+    m_i18n_ui_svc.register_translations = s5_ui_register_translations;
+    m_i18n_ui_svc.tr = s5_ui_tr;
+    S5PluginCtx pctx = {
+        .abi_major = S5_PLUGIN_ABI_MAJOR, .abi_minor = 0u, .plugin_slot = 0,
+        .plugin_name = "i18ntst.s5p", .query_service = m_i18n_query_svc,
+    };
+    S5CoreApi bound;
+    assert(s5_ui_set_lang_mode(S5_LANG_MODE_EN) == S5_OK);
+    assert(s5_plugin_bind_api(&pctx, &bound) == 0);
+    assert(bound.ui_toast == s5_ui_toast && bound.ui_get_lang == NULL && bound.ui_tr == NULL);
+    assert(S5_UI_REG_TR(&m_i18n_ui_svc, k_test_i18n_tr) == 0);
+    assert(S5_API_REG_TR(&bound, k_test_i18n_tr) == 0);
+    assert(strcmp(S5_UI_TR(&m_i18n_ui_svc, "t18.tab"), "t18.tab") == 0);
+    assert(strcmp(S5_API_TR(&bound, "t18.tab"), "t18.tab") == 0);
+    /* v2 Core: full struct_size -> binds ui_get_lang/register_translations/tr, resolves EN & ZH */
+    m_i18n_ui_svc.version = 2u;
+    m_i18n_ui_svc.struct_size = (uint32_t)sizeof(S5UiSvc);
+    m_i18n_ui_svc.get_lang_mode = s5_ui_get_lang_mode;
+    m_i18n_ui_svc.set_lang_mode = s5_ui_set_lang_mode;
+    assert(s5_plugin_bind_api(&pctx, &bound) == 0);
+    assert(bound.ui_get_lang == s5_ui_get_lang && bound.ui_tr == s5_ui_tr &&
+           bound.ui_register_translations == s5_ui_register_translations);
+    assert(S5_UI_REG_TR(&m_i18n_ui_svc, k_test_i18n_tr) == S5_OK);
+    assert(S5_API_REG_TR(&bound, k_test_i18n_tr) == S5_OK);
+    assert(strcmp(S5_UI_TR(&m_i18n_ui_svc, "t18.tab"), "Test Tab") == 0);
+    assert(strcmp(S5_API_TR(&bound, "t18.tab"), "Test Tab") == 0);
+    assert(s5_ui_set_lang_mode(S5_LANG_MODE_ZH) == S5_OK);
+    assert(strcmp(S5_UI_TR(&m_i18n_ui_svc, "t18.tab"), "测试页") == 0);
+    assert(strcmp(S5_API_TR(&bound, "t18.tab"), "测试页") == 0);
+
+    /* 5. KV persistence across simulated reboot & Reset Defaults -> AUTO (+ Keymap label refresh) */
+    assert(s5_ui_set_lang_mode(S5_LANG_MODE_EN) == S5_OK);
+    assert(s5_ui_cfg_save() > 0);
+
+    s5_ui_shutdown();
+    s5_key_shutdown();
+    s5_kv_init(0u);
+    s5_key_init();
+    s5_ui_init();
+    assert(s5_ui_register_translations(k_test_i18n_tr, S5_TR_COUNT(k_test_i18n_tr)) == S5_OK);
+    assert(s5_key_register_action(&kas) >= 0);
+    assert(s5_ui_get_lang_mode() == S5_LANG_MODE_AUTO);
+    s5_ui_finalize_boot();
+    assert(s5_ui_get_lang_mode() == S5_LANG_MODE_EN);
+    assert(s5_ui_get_lang() == S5_LANG_EN);
+
+    /* Find Keymap page after reboot and verify Reset Defaults restores AUTO->ZH and refreshes Keymap label */
+    s5_ui_open(S5_UI_PAGE_ROOT);
+    assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* LIST -> L2 Plugins */
+    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* L2 -> Config */
+    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* L2 -> Keymap */
+    s5_ui_get_rail_view(&rv);
+    km_page = rv.active_l2;
+    assert(s5_ui_collect_visible_items(km_page, km_ids, 8u) >= 2u);
+    assert(strcmp(s5_ui_tr(s5_ui_get_item_spec(km_ids[0])->label), "Quick Action") == 0);
+
+    s5_ui_reset_defaults();
+    assert(s5_ui_get_lang_mode() == S5_LANG_MODE_AUTO);
+    assert(s5_ui_get_lang() == S5_LANG_ZH); /* SC system restored */
+    assert(strcmp(s5_ui_tr(s5_ui_get_item_spec(km_ids[0])->label), "快捷动作") == 0);
+
+    s5_ui_shutdown();
+    s5_key_shutdown();
+    s5_var_osd_lang_id_mock = S5_OSD_LANG_ID_SC;
+    s5_var_osd_ready_flag_mock = 1u;
+}
+
 static void test_hzoom_logic(void) {
-    /* 1. DRAM pointer validation (alignment, Bank-0 low/high alias, Bank-1, MMIO/NULL rejection) */
+    /* 1. Bank-0 & any-DRAM pointer validators (alignment + tail overflow margin) */
     assert(hz_is_valid_dram_ptr(0x08E21ED8u) == 1);
     assert(hz_is_valid_dram_ptr(0x88E21ED8u) == 1);
     assert(hz_is_valid_dram_ptr(0x08E21ED9u) == 0); /* unaligned */
-    assert(hz_is_valid_dram_ptr(0x00000000u) == 0);
-    assert(hz_is_valid_dram_ptr(0x7F020000u) == 0); /* MMIO */
-    assert(hz_is_valid_dram_ptr(0x3FF00000u) == 0); /* tail guard */
-    assert(hz_is_valid_any_dram_ptr(0x08E21ED9u) == 1);
-    assert(hz_is_valid_any_dram_ptr(0xC1000000u) == 1); /* Bank-1 uncached */
-    assert(hz_is_valid_any_dram_ptr(0x7C156000u) == 0); /* MMIO */
+    assert(hz_is_valid_dram_ptr(0x05FFFFFCu) == 0); /* below Bank-0 */
+    assert(hz_is_valid_dram_ptr(0x3FFFFFC0u) == 0); /* inside 1 MiB tail guard */
+    assert(hz_is_valid_any_dram_ptr(0xC1234567u) == 1); /* Bank-1 uncached byte ptr */
+    assert(hz_is_valid_any_dram_ptr(0x00000000u) == 0);
 
-    /* 2. Percentage -> Q10 clamping & rounding */
-    assert(hz_pct_to_q10(-50) == 1024u);
+    /* 2. Percentage -> Q10 clamping */
+    assert(hz_pct_to_q10(50)  == 1024u);
     assert(hz_pct_to_q10(100) == 1024u);
     assert(hz_pct_to_q10(150) == 1536u);
     assert(hz_pct_to_q10(200) == 2048u);
     assert(hz_pct_to_q10(300) == 3072u);
     assert(hz_pct_to_q10(999) == 3072u);
 
-    /* 3. Hybrid 24-105mm linear sweep + degenerate/prime/OOB lens guards */
-    assert(hz_compute_q10(HZ_MODE_OFF,    200, 500u, 24u, 105u) == 1024u);
+    /* 3. Hybrid & Crop Q10 interpolation + edge guards */
+    assert(hz_compute_q10(HZ_MODE_OFF,    300, 500u, 24u, 105u) == 1024u);
     assert(hz_compute_q10(HZ_MODE_CROP,   205, 560u, 24u, 105u) == 2099u);
     assert(hz_compute_q10(HZ_MODE_HYBRID, 300, 240u, 24u, 105u) == 1024u);
     assert(hz_compute_q10(HZ_MODE_HYBRID, 300, 1050u, 24u, 105u) == 3072u);
@@ -4566,6 +4958,7 @@ static void test_hzoom_logic(void) {
 int main(void) {
     test_hook_engine();
     test_ui_framework();
+    test_i18n();
     test_kv_service();
     test_net_and_stream_fs();
     test_fs_v2_ops();

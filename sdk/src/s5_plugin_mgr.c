@@ -930,9 +930,9 @@ static int plg_unload_slot_internal(uint32_t slot, int keep_mem_reservation,
             s5_ui_rollback_owner((int32_t)slot);
             (void)s5_hook_remove_owner((int32_t)slot);
 
-            /* 2. Wait for any in-flight UI render pass, UI callback, or s5_sched callback to finish */
+            /* 2. Wait for any in-flight UI render pass, UI callback, translation reader, or s5_sched callback to finish */
             for (uint32_t wait_ms = 0u;
-                 (s5_ui_is_rendering() || s5_ui_is_cb_active() || s5_sched_is_busy()) && wait_ms < 2000u;
+                 (s5_ui_is_rendering() || s5_ui_is_cb_active() || s5_ui_is_tr_active() || s5_sched_is_busy()) && wait_ms < 2000u;
                  wait_ms += 2u) {
                 s5_yield_ms(2u);
             }
@@ -954,13 +954,13 @@ static int plg_unload_slot_internal(uint32_t slot, int keep_mem_reservation,
                 s5_yield_ms(40u);
         }
 
-        /* 3A. Final quiescence barrier: never reclaim/zero/reuse code if a UI or sched callback is still live! */
+        /* 3A. Final quiescence barrier: never reclaim/zero/reuse code if a UI/translation or sched callback is still live! */
         for (uint32_t wait_ms = 0u;
-             (s5_ui_is_rendering() || s5_ui_is_cb_active() || s5_sched_is_busy()) && wait_ms < 500u;
+             (s5_ui_is_rendering() || s5_ui_is_cb_active() || s5_ui_is_tr_active() || s5_sched_is_busy()) && wait_ms < 500u;
              wait_ms += 2u) {
             s5_yield_ms(2u);
         }
-        if (s5_ui_is_rendering() || s5_ui_is_cb_active() || s5_sched_is_busy()) {
+        if (s5_ui_is_rendering() || s5_ui_is_cb_active() || s5_ui_is_tr_active() || s5_sched_is_busy()) {
             /* Keep m->active=1 and arena intact (QUIESCING) so late callbacks NEVER execute
              * zeroed or overwritten memory. Caller receives S5_ERR_BUSY and may retry later. */
             rec->status = S5_PLG_QUIESCING;
@@ -1189,8 +1189,30 @@ static int plg_hot_load_locked(const char *name, const uint8_t *s5p_buf, uint32_
     if (rc != 0) {
         uint32_t removed_hooks = 0u;
         plg_release_all_owners((int32_t)slot, &removed_hooks);
+        /* Wait for any concurrent EGL render, UI callback, translation table reader, or sched task
+         * that may have observed plugin UI/translation pointers during partial on_register()! */
+        for (uint32_t wait_ms = 0u;
+             (s5_ui_is_rendering() || s5_ui_is_cb_active() || s5_ui_is_tr_active() || s5_sched_is_busy()) && wait_ms < 500u;
+             wait_ms += 2u) {
+            s5_yield_ms(2u);
+        }
         if (removed_hooks > 0u)
             s5_yield_ms(40u);
+        if (s5_ui_is_rendering() || s5_ui_is_cb_active() || s5_ui_is_tr_active() || s5_sched_is_busy()) {
+            /* Keep arena intact (QUIESCING) so concurrent readers never hit zeroed .rodata/code,
+             * but clear desc so s5_plugin_deinit_all() never calls on_deinit() on a failed-init plugin. */
+            s_slot_meta[slot].desc = 0;
+            rec->status = S5_PLG_QUIESCING;
+            s5_dmb_sy();
+            int ci = plg_catalog_find_locked(name);
+            if (ci >= 0) {
+                plg_cat_write_begin();
+                s_catalog[ci].ledger_slot = (int8_t)slot;
+                plg_cat_write_end();
+            }
+            plg_recalc_ledger_counts();
+            return (int)S5_PLG_ERR_INIT;
+        }
         (void)s5_heap_free_owner((int32_t)slot);
         s_slot_meta[slot].active     = 0u;
         s_slot_meta[slot].desc       = 0;

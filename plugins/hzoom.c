@@ -1,7 +1,7 @@
 /* 混合变焦与无级裁切变焦插件 (Hybrid Zoom / Crop Zoom): hzoom.s5p (严格 FAT32 8.3 · ABI v3 S5P3)
  *
- * 版本：v2.5 — 迁移至原生零垫片 ABI v3 (S5P3) 三阶段生命周期，并按 AI Code Review 指南完成全量安全加固：
- *   1. 1:1 取景/成片对齐 (8 处纯 32-bit Thumb-2 BL Hook，0 Inline Hook，默认开机 OFF = 0/8 驻留)：
+ * 版本：v2.6 — 修复 #144 三项实机体验问题并接入 Luminol i18n (ZH/EN) 键表：
+ *   1. 1:1 取景/成片对齐 (8 处纯 32-bit Thumb-2 BL Hook，0 Inline Hook，首次启动 OFF = 0/8 驻留)：
  *      - 0x065C14B8 (BL 0x065C8DB4): LiveView / 视频倍率 ([r4+#0x20C] & Q16 [r4+#0x114])
  *      - 0x0653D744 (BL 0x065C8DB4): 0x0653D6E0 第二裁切框（过滤静态拍照调用方 0x067991D0/0x067992B2，消除 r²）
  *      - 0x06530488 (BL 0x065C8DB4): 照片共用倍率 ([r4+#0x620])
@@ -10,14 +10,18 @@
  *      - 0x06743044 (BL 0x067422B2): JPEG 描述符构建 (RAW+JPEG 孪生路径，三对宽高 48x32 同步)
  *      - 0x07804CB6 (BL 0x078047EE): 07_postboot3 EXIF 标签头识别（前置校验 S5_PB3_LOAD_MAGIC + 原厂指纹 + 自愈重试）
  *      - 0x07804CE4 (BL 0x078045E2): 07_postboot3 EXIF 0xA405 (35mm 等效焦距) 写入（保留 0x920A 物理焦距）
- *   2. 双通道一键秒回 1.00x（零冲突）：
+ *   2. 开关机状态持久化 & 视频混合变焦实时联动 & 角标避让 (#144)：
+ *      - 工作模式接入 S5_UI_FLAG_PERSIST，KV 回放延迟至 on_config_ready() 统一校验指纹并挂载 Hook；
+ *      - 录像锁倍默认 OFF 且仅作用于手动 Crop 模式，Hybrid 模式录像中始终随镜头变焦环实时缩放；
+ *      - 取景角标落位于右上角第二行（紧贴 dualiso 58..88 角标下方 8px 间距，含 WFM 三者同开避让）。
+ *   3. 双通道一键秒回 1.00x（零冲突）：
  *      - 通道 A：长按快捷键 500ms（默认 Fn2）直接归 1.00x 并退出调倍态；
- *      - 通道 B：进入 `[调倍]` 态后点按 `MENU/SET` 中键瞬间归 1.00x（非调倍态 100% 透传原厂菜单）。
- *   3. ABI v3 & 安全门禁加固：
+ *      - 通道 B：进入调倍态后点按 MENU/SET 中键瞬间归 1.00x（非调倍态 100% 透传原厂菜单）。
+ *   4. ABI v3 & 安全门禁加固：
  *      - 9 点 03_program 原厂指令指纹 + 6 点 07_postboot3 魔数/指纹校验，任一失配整项拒绝零修改；
  *      - 纯字节安全读写（严守 -mno-unaligned-access）；s_boot_ready 隔离启动 KV 回放与用户交互；
  *      - on_deinit 明确区分 S5_DEINIT_UNLOAD（完整排空还原）与 S5_DEINIT_POWER_OFF（纯 RAM 极速零睡眠还原）；
- *      - 960x640 可见视口钳位 + 硬件示波器避让 + 零外部符号 + 纯整数逻辑（默认 SoftFP-ABI 兼容）。
+ *      - 960x640 可见视口钳位 + 双语 i18n 键表 (k_hz_tr) + 零外部符号 + 纯整数逻辑（默认 SoftFP-ABI 兼容）。
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -26,6 +30,54 @@
 #include "hzoom_inc/s5_hzoom_logic.h"
 
 #define FOURCC_HZOM                 0x4D4F5A48u /* "HZOM" */
+
+/* ========================= 双语国际化键表 (ZH / EN · 前缀 "hz." · 严格升序供 O(log N) 二分查找) ========================= */
+static const S5TrEntry k_hz_tr[] = {
+    TRANSLATION("hz.act_toggle",       S5_LANG_EN, "Zoom Dial Toggle"),
+    TRANSLATION("hz.act_toggle",       S5_LANG_ZH, "变焦调倍切换"),
+    TRANSLATION("hz.crop_ratio",       S5_LANG_EN, "Ratio Only (Full)"),
+    TRANSLATION("hz.crop_ratio",       S5_LANG_ZH, "仅倍率 (原尺寸)"),
+    TRANSLATION("hz.crop_true",        S5_LANG_EN, "True Crop (48x32)"),
+    TRANSLATION("hz.crop_true",        S5_LANG_ZH, "原生裁切 (48x32)"),
+    TRANSLATION("hz.hud_dial_crop",    S5_LANG_EN, " [DIAL|SET=1x]"),
+    TRANSLATION("hz.hud_dial_crop",    S5_LANG_ZH, " [调倍|SET回1x]"),
+    TRANSLATION("hz.hud_dial_hyb_end", S5_LANG_EN, "|SET=1x]"),
+    TRANSLATION("hz.hud_dial_hyb_end", S5_LANG_ZH, "|SET回1x]"),
+    TRANSLATION("hz.item_crop",        S5_LANG_EN, "JPEG Crop Output"),
+    TRANSLATION("hz.item_crop",        S5_LANG_ZH, "JPEG裁切输出"),
+    TRANSLATION("hz.item_hotkey",      S5_LANG_EN, "Dial Toggle Key"),
+    TRANSLATION("hz.item_hotkey",      S5_LANG_ZH, "调倍切换快捷键"),
+    TRANSLATION("hz.item_hud",         S5_LANG_EN, "LiveView Badge"),
+    TRANSLATION("hz.item_hud",         S5_LANG_ZH, "取景角标"),
+    TRANSLATION("hz.item_mode",        S5_LANG_EN, "Zoom Mode"),
+    TRANSLATION("hz.item_mode",        S5_LANG_ZH, "工作模式"),
+    TRANSLATION("hz.item_ratio",       S5_LANG_EN, "Ratio (SET/Dial)"),
+    TRANSLATION("hz.item_ratio",       S5_LANG_ZH, "倍率(中键/拨轮)"),
+    TRANSLATION("hz.item_reclock",     S5_LANG_EN, "Rec Lock (Crop)"),
+    TRANSLATION("hz.item_reclock",     S5_LANG_ZH, "录像锁倍(裁切)"),
+    TRANSLATION("hz.item_telem",       S5_LANG_EN, "Lens Telemetry"),
+    TRANSLATION("hz.item_telem",       S5_LANG_ZH, "镜头遥测(焦距/倍率)"),
+    TRANSLATION("hz.key_custom",       S5_LANG_EN, "Custom Key"),
+    TRANSLATION("hz.key_custom",       S5_LANG_ZH, "自定义键"),
+    TRANSLATION("hz.key_disp",         S5_LANG_EN, "DISP"),
+    TRANSLATION("hz.key_disp",         S5_LANG_ZH, "DISP键"),
+    TRANSLATION("hz.key_fn1",          S5_LANG_EN, "Fn1 (Delete)"),
+    TRANSLATION("hz.key_fn1",          S5_LANG_ZH, "Fn1(删除键)"),
+    TRANSLATION("hz.key_fn2",          S5_LANG_EN, "Fn2 (Front)"),
+    TRANSLATION("hz.key_fn2",          S5_LANG_ZH, "Fn2(前键)"),
+    TRANSLATION("hz.key_lens",         S5_LANG_EN, "Lens Fn"),
+    TRANSLATION("hz.key_lens",         S5_LANG_ZH, "镜头Fn键"),
+    TRANSLATION("hz.key_off",          S5_LANG_EN, "Off"),
+    TRANSLATION("hz.key_off",          S5_LANG_ZH, "关闭"),
+    TRANSLATION("hz.mode_crop",        S5_LANG_EN, "Crop Zoom"),
+    TRANSLATION("hz.mode_crop",        S5_LANG_ZH, "裁切变焦 (Crop)"),
+    TRANSLATION("hz.mode_hybrid",      S5_LANG_EN, "Hybrid Zoom"),
+    TRANSLATION("hz.mode_hybrid",      S5_LANG_ZH, "混合变焦 (Hybrid)"),
+    TRANSLATION("hz.mode_off",         S5_LANG_EN, "Off (Stock)"),
+    TRANSLATION("hz.mode_off",         S5_LANG_ZH, "关闭 (原厂)"),
+    TRANSLATION("hz.tab",              S5_LANG_EN, "Hybrid Zoom"),
+    TRANSLATION("hz.tab",              S5_LANG_ZH, "混合变焦"),
+};
 
 /* ========================= 反汇编 + 实机核验的 MC801 V2.90 固件地址与指纹 ========================= */
 #define VA_FN_EXTELE_BOX2           0x0653D6E0u /* push {r4,r5,r6,lr}; mov r5, r1 */
@@ -132,12 +184,12 @@ static uint8_t           s_hooks_installed  = 0u;
 static uint8_t           s_pb3_installed    = 0u;
 static volatile uint8_t  s_dial_armed       = 0u; /* 1 = 已按下快捷键进入单手拨轮调倍态 */
 
-/* 配置项（总开关 s_mode 故意不设 S5_UI_FLAG_PERSIST，开机强制安全 OFF） */
+/* 配置项（工作模式经 S5_UI_FLAG_PERSIST 持久化；录像锁倍默认 OFF 且仅锁定手动 Crop 模式） */
 static int32_t           s_mode             = HZ_MODE_OFF;
 static int32_t           s_target_pct       = 150;
 static int32_t           s_hotkey_preset    = HZ_KEY_FN2;
 static int32_t           s_crop_style       = HZ_CROP_TRUE_PIXEL;
-static int32_t           s_rec_lock         = 1;
+static int32_t           s_rec_lock         = 0;
 static int32_t           s_hud_enable       = 1;
 
 /* 运行时计算态与实机遥测 (volatile 保障跨任务可见性) */
@@ -185,15 +237,15 @@ static const HzBlSite HZ_JPEG_BL_SITES[HZ_JPEG_BL_COUNT] = {
 };
 
 static const char *const HZ_MODE_LABELS[HZ_MODE_COUNT] = {
-    "关闭 (原厂)", "混合变焦 (Hybrid)", "裁切变焦 (Crop)",
+    "hz.mode_off", "hz.mode_hybrid", "hz.mode_crop",
 };
 
 static const char *const HZ_CROP_LABELS[HZ_CROP_STYLE_COUNT] = {
-    "原生裁切 (48x32)", "仅倍率 (原尺寸)",
+    "hz.crop_true", "hz.crop_ratio",
 };
 
 static const char *const HZ_KEY_LABELS[HZ_KEY_COUNT] = {
-    "Fn2(前键)", "Fn1(删除键)", "镜头Fn键", "DISP键", "关闭",
+    "hz.key_fn2", "hz.key_fn1", "hz.key_lens", "hz.key_disp", "hz.key_off",
 };
 
 /* ========================= 对齐安全内存读写（严守 -mno-unaligned-access） ========================= */
@@ -302,7 +354,9 @@ static uint32_t hz_compute_target_q10(void) {
         return HZ_Q10_ONE;
     }
 
-    if (s_rec_lock && hz_rd8(VA_OSD_MOVIE_REC_U8) != 0u) {
+    /* 录像锁倍仅锁定手动裁切模式 (Crop)；混合变焦 (Hybrid) 录制中始终跟随镜头变焦环实时联动，
+     * 避免广角起录拧向长焦不裁切、或长焦起录回拧广角被卡死在裁切倍率的问题（同时兼容旧版 KV）。 */
+    if (s_rec_lock && mode == HZ_MODE_CROP && hz_rd8(VA_OSD_MOVIE_REC_U8) != 0u) {
         uint32_t held = s_active_q10;
         if (held < HZ_Q10_ONE) held = HZ_Q10_ONE;
         if (held > HZ_Q10_MAX) held = HZ_Q10_MAX;
@@ -764,7 +818,7 @@ static void hz_register_keys(void) {
             .plugin_fourcc   = FOURCC_HZOM,
             .action_id       = 1u,
             .long_press_ms   = 500u,
-            .label           = "变焦调倍切换",
+            .label           = "hz.act_toggle",
             .default_key_id  = S5_KEY_ID_FN2,
             .default_hold_id = 0u,
             .scope_mask      = S5_KEY_SCOPE_LIVEVIEW,
@@ -862,13 +916,14 @@ static void hz_hud_render(void *ctx, int32_t surf_w, int32_t surf_h) {
     }
     hz_append_q10_x(line, &pos, sizeof(line), q10);
     if (s_dial_armed) {
-        s5_str_append(line, &pos, sizeof(line),
-                      (s_mode == HZ_MODE_HYBRID) ? " [MAX:" : " [调倍|SET回1x]");
         if (s_mode == HZ_MODE_HYBRID) {
+            s5_str_append(line, &pos, sizeof(line), " [MAX:");
             hz_append_q10_x(line, &pos, sizeof(line), hz_pct_to_q10(s_target_pct));
-            s5_str_append(line, &pos, sizeof(line), "|SET回1x]");
+            s5_str_append(line, &pos, sizeof(line), S5_UI_TR(s_ui, "hz.hud_dial_hyb_end"));
+        } else {
+            s5_str_append(line, &pos, sizeof(line), S5_UI_TR(s_ui, "hz.hud_dial_crop"));
         }
-    } else if (s_rec_lock && hz_rd8(VA_OSD_MOVIE_REC_U8) != 0u) {
+    } else if (s_rec_lock && s_mode == HZ_MODE_CROP && hz_rd8(VA_OSD_MOVIE_REC_U8) != 0u) {
         s5_str_append(line, &pos, sizeof(line), " [LOCK]");
     }
 
@@ -877,12 +932,19 @@ static void hz_hud_render(void *ctx, int32_t surf_w, int32_t surf_h) {
     int32_t pw = tw + 26;
     if (pw > vp_w - 24) pw = vp_w - 24;
     if (pw < 40) return;
-    int32_t ph = 30;
-    int32_t px = vp_w - pw - 20;
-    if (px < 12) px = 12;
-    int32_t py = (vp_h >= 200) ? 58 : 10;
 
-    /* 避让右上角活跃硬件波形图/矢量示波器（与 dualiso.c 一致） */
+    /* 与 dualiso.c 使用相同 16:9 画面区基准 (vid_y0 = 50 @ 960x640)，落位于右上角第二行：
+     * dualiso 占用 y = vid_y0 + 8 (58..88)，hzoom 占用 y = vid_y0 + 46 (96..126)，留 8px 清晰间距。 */
+    int32_t vid_h = (vp_w * 9) / 16;
+    if (vid_h > vp_h) vid_h = vp_h;
+    int32_t vid_y0 = (vp_h - vid_h) / 2;
+
+    int32_t ph = 30;
+    int32_t px = vp_w - pw - 18;
+    if (px < 12) px = 12;
+    int32_t py = (vp_h >= 200) ? (vid_y0 + 46) : 44;
+
+    /* 避让右上角活跃硬件波形图/矢量示波器（并与 dualiso 的 wy+wh+8 保持 8px 错行，三者同开零重叠） */
     uint32_t wfm_type = hz_rd32(VA_WFM_ACTIVE_TYPE_U32);
     if (wfm_type == 1u || wfm_type == 2u) {
         int32_t wx = (int32_t)hz_rd32(VA_WFM_RECT_X_U32);
@@ -892,9 +954,11 @@ static void hz_hud_render(void *ctx, int32_t surf_w, int32_t surf_h) {
         if (ww > 0 && wh > 0 &&
             px < wx + ww && px + pw > wx &&
             py < wy + wh && py + ph > wy) {
-            int32_t below = wy + wh + 8;
+            int32_t below = wy + wh + 46;
             if (below + ph <= vp_h - 12) {
                 py = below;
+            } else if (wy + wh + 8 + ph <= vp_h - 12) {
+                py = wy + wh + 8;
             } else if (wx - pw - 12 >= 12) {
                 px = wx - pw - 12;
             }
@@ -931,8 +995,13 @@ static void hz_set_mode(void *ctx, int32_t v) {
     if (v >= (int32_t)HZ_MODE_COUNT) v = (int32_t)(HZ_MODE_COUNT - 1u);
     s_mode = v;
     hz_set_dial_armed(0u);
+    if (!s_boot_ready) {
+        /* 启动阶段 KV 批量回放仅落入状态变量，统一延迟至 on_config_ready() 一次性校验并安装 Hook */
+        return;
+    }
     hz_sync_state();
-    if (s_boot_ready && s_ui && s_ui->is_open && s_ui->is_open()) {
+    if (s_ui && s_ui->mark_cfg_dirty) s_ui->mark_cfg_dirty();
+    if (s_ui && s_ui->is_open && s_ui->is_open()) {
         s_ui->invalidate();
     }
 }
@@ -943,8 +1012,9 @@ static void hz_set_target_pct(void *ctx, int32_t v) {
     if (v < HZ_PCT_MIN) v = HZ_PCT_MIN;
     if (v > HZ_PCT_MAX) v = HZ_PCT_MAX;
     s_target_pct = v;
+    if (!s_boot_ready) return;
     (void)hz_compute_target_q10();
-    if (s_boot_ready && s_ui && s_ui->mark_cfg_dirty) s_ui->mark_cfg_dirty();
+    if (s_ui && s_ui->mark_cfg_dirty) s_ui->mark_cfg_dirty();
 }
 
 static int32_t hz_get_hotkey_preset(void *ctx) {
@@ -985,19 +1055,20 @@ static void hz_fmt_hotkey(void *ctx, char *buf, uint32_t cap) {
         S5KeyBindingInfo bi;
         if (s_key->action_get_binding(s_act_toggle_h, &bi) == 0) {
             if (bi.key_id == 0u) {
-                s5_str_append(buf, &pos, cap, HZ_KEY_LABELS[HZ_KEY_OFF]);
+                s5_str_append(buf, &pos, cap, S5_UI_TR(s_ui, HZ_KEY_LABELS[HZ_KEY_OFF]));
                 return;
             }
-            if (bi.key_id == S5_KEY_ID_FN2)          s5_str_append(buf, &pos, cap, HZ_KEY_LABELS[HZ_KEY_FN2]);
-            else if (bi.key_id == S5_KEY_ID_DELETE)  s5_str_append(buf, &pos, cap, HZ_KEY_LABELS[HZ_KEY_FN1_DEL]);
-            else if (bi.key_id == S5_KEY_ID_LENS_FN) s5_str_append(buf, &pos, cap, HZ_KEY_LABELS[HZ_KEY_LENS_FN]);
-            else if (bi.key_id == S5_KEY_ID_DISP)    s5_str_append(buf, &pos, cap, HZ_KEY_LABELS[HZ_KEY_DISP]);
+            if (bi.key_id == S5_KEY_ID_FN2)          s5_str_append(buf, &pos, cap, S5_UI_TR(s_ui, HZ_KEY_LABELS[HZ_KEY_FN2]));
+            else if (bi.key_id == S5_KEY_ID_DELETE)  s5_str_append(buf, &pos, cap, S5_UI_TR(s_ui, HZ_KEY_LABELS[HZ_KEY_FN1_DEL]));
+            else if (bi.key_id == S5_KEY_ID_LENS_FN) s5_str_append(buf, &pos, cap, S5_UI_TR(s_ui, HZ_KEY_LABELS[HZ_KEY_LENS_FN]));
+            else if (bi.key_id == S5_KEY_ID_DISP)    s5_str_append(buf, &pos, cap, S5_UI_TR(s_ui, HZ_KEY_LABELS[HZ_KEY_DISP]));
             else if (s_key->get_desc) {
                 const S5KeyDesc *d = s_key->get_desc(bi.key_id);
-                const char *lbl = (d && d->label && d->label[0]) ? d->label : ((d && d->name) ? d->name : "自定义键");
+                const char *lbl = (d && d->label && d->label[0]) ? d->label
+                                : ((d && d->name) ? d->name : S5_UI_TR(s_ui, "hz.key_custom"));
                 s5_str_append(buf, &pos, cap, lbl);
             } else {
-                s5_str_append(buf, &pos, cap, "自定义键");
+                s5_str_append(buf, &pos, cap, S5_UI_TR(s_ui, "hz.key_custom"));
             }
             if (bi.has_conflict) s5_str_append_ch(buf, &pos, cap, '!');
             return;
@@ -1005,7 +1076,7 @@ static void hz_fmt_hotkey(void *ctx, char *buf, uint32_t cap) {
     }
     uint32_t idx = (s_hotkey_preset >= 0 && s_hotkey_preset < HZ_KEY_COUNT)
         ? (uint32_t)s_hotkey_preset : (uint32_t)HZ_KEY_FN2;
-    s5_str_append(buf, &pos, cap, HZ_KEY_LABELS[idx]);
+    s5_str_append(buf, &pos, cap, S5_UI_TR(s_ui, HZ_KEY_LABELS[idx]));
 }
 
 static void hz_set_crop_style(void *ctx, int32_t v) {
@@ -1026,8 +1097,9 @@ static void hz_set_hud_enable(void *ctx, int32_t v) {
     (void)ctx;
     if (s_deinited) return;
     s_hud_enable = v ? 1 : 0;
+    if (!s_boot_ready) return;
     hz_sync_hud_vis();
-    if (s_boot_ready && s_ui && s_ui->mark_cfg_dirty) s_ui->mark_cfg_dirty();
+    if (s_ui && s_ui->mark_cfg_dirty) s_ui->mark_cfg_dirty();
 }
 
 static void hz_fmt_target_pct(void *ctx, char *buf, uint32_t cap) {
@@ -1152,11 +1224,11 @@ static int hzoom_on_register(const S5PluginCtx *ctx) {
     s_hooks_installed  = 0u;
     s_pb3_installed    = 0u;
     s_dial_armed       = 0u;
-    s_mode             = HZ_MODE_OFF; /* 开机强制安全默认关闭 */
+    s_mode             = HZ_MODE_OFF; /* 首次启动默认关闭；已持久化时由 on_config_ready() 自动恢复 */
     s_target_pct       = 150;
     s_hotkey_preset    = HZ_KEY_FN2;
     s_crop_style       = HZ_CROP_TRUE_PIXEL;
-    s_rec_lock         = 1;
+    s_rec_lock         = 0;
     s_hud_enable       = 1;
     s_active_q10       = HZ_Q10_ONE;
     s_last_cap_q10     = HZ_Q10_ONE;
@@ -1188,6 +1260,8 @@ static int hzoom_on_register(const S5PluginCtx *ctx) {
         s_next_jpeg_fn[i]  = 0;
     }
 
+    (void)S5_UI_REG_TR(s_ui, k_hz_tr);
+
     static const S5UiHudSpec hud_spec = {
         .plugin_fourcc = FOURCC_HZOM,
         .name          = "Hybrid Zoom HUD",
@@ -1198,22 +1272,22 @@ static int hzoom_on_register(const S5PluginCtx *ctx) {
     };
     s_hud_handle = s_ui->register_hud(&hud_spec);
 
-    /* 单页 7 项中文菜单（1/1 零滚动；工作模式永不持久化，安全开机 OFF） */
-    S5UiHandle l1 = s_ui->add_l1_tab("混合变焦", FOURCC_HZOM);
+    /* 单页 7 项双语菜单（1/1 零滚动；工作模式支持 S5_UI_FLAG_PERSIST 跨关机保留） */
+    S5UiHandle l1 = s_ui->add_l1_tab("hz.tab", FOURCC_HZOM);
     if (l1 < 0) return -10;
 
     static const S5UiItemSpec items[7] = {
         {
             .plugin_fourcc = FOURCC_HZOM, .item_id = 1u, .kind = S5_UI_ENUM,
-            .flags = S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "工作模式",
+            .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
+            .label = "hz.item_mode",
             .enum_labels = HZ_MODE_LABELS, .enum_count = HZ_MODE_COUNT,
             .ctx = &s_mode, .get_val = hz_get_i32, .set_val = hz_set_mode,
         },
         {
             .plugin_fourcc = FOURCC_HZOM, .item_id = 2u, .kind = S5_UI_INT,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "倍率(中键/拨轮)",
+            .label = "hz.item_ratio",
             .int_min = HZ_PCT_MIN, .int_max = HZ_PCT_MAX,
             .int_step = HZ_PCT_STEP, .int_fast_step = 25,
             .ctx = &s_target_pct, .get_val = hz_get_i32, .set_val = hz_set_target_pct,
@@ -1223,7 +1297,7 @@ static int hzoom_on_register(const S5PluginCtx *ctx) {
             /* 持久化统一交由 Luminol 全局按键动作表 (s5_key_cfg_save) 管理，避免覆盖全局按键学习结果 */
             .plugin_fourcc = FOURCC_HZOM, .item_id = 8u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "调倍切换快捷键",
+            .label = "hz.item_hotkey",
             .enum_labels = HZ_KEY_LABELS, .enum_count = HZ_KEY_COUNT,
             .ctx = &s_hotkey_preset, .get_val = hz_get_hotkey_preset, .set_val = hz_set_hotkey_preset,
             .format_val = hz_fmt_hotkey,
@@ -1231,27 +1305,27 @@ static int hzoom_on_register(const S5PluginCtx *ctx) {
         {
             .plugin_fourcc = FOURCC_HZOM, .item_id = 3u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "JPEG裁切输出",
+            .label = "hz.item_crop",
             .enum_labels = HZ_CROP_LABELS, .enum_count = HZ_CROP_STYLE_COUNT,
             .ctx = &s_crop_style, .get_val = hz_get_i32, .set_val = hz_set_crop_style,
         },
         {
             .plugin_fourcc = FOURCC_HZOM, .item_id = 4u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "录像锁倍",
+            .label = "hz.item_reclock",
             .ctx = &s_rec_lock, .get_val = hz_get_i32, .set_val = hz_set_rec_lock,
         },
         {
             .plugin_fourcc = FOURCC_HZOM, .item_id = 5u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "取景角标",
+            .label = "hz.item_hud",
             .ctx = &s_hud_enable, .get_val = hz_get_i32, .set_val = hz_set_hud_enable,
         },
         {
             .plugin_fourcc = FOURCC_HZOM, .item_id = 6u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON | S5_UI_FLAG_LIVE,
             .refresh_ms = 200u,
-            .label = "镜头遥测(焦距/倍率)",
+            .label = "hz.item_telem",
             .format_val = hz_fmt_telemetry,
         },
     };
@@ -1264,7 +1338,7 @@ static int hzoom_on_register(const S5PluginCtx *ctx) {
     hz_sync_hud_vis();
 
     if (s_sys->trace_push) s_sys->trace_push('Z');
-    S5_SYS_LOG(s_sys, "[hzoom] v2.5 ABI v3 8-BL (1:1 LV+JPEG + EXIF 0xA405 + 1x Reset) ready\n");
+    S5_SYS_LOG(s_sys, "[hzoom] v2.6 ABI v3 8-BL (Persist + Video Hybrid + HUD Stack + i18n) ready\n");
     return 0;
 }
 

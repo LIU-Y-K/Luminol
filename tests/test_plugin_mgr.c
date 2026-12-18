@@ -39,6 +39,8 @@ static uint32_t v_fd_pos[VSD_MAX_FILES];
 static int      v_sd_present = 1;
 static uint32_t v_tick_ms = 100u;
 static int      v_drive_a_present = 1;
+volatile uint8_t  s5_var_osd_lang_id_mock = 6u;
+volatile uint32_t s5_var_osd_ready_flag_mock = 1u;
 
 static void vsd_reset(void) {
     memset(v_files, 0, sizeof(v_files));
